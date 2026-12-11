@@ -53,7 +53,7 @@ func repeats(b button) bool { return b == btnUp || b == btnDown }
 
 // watchButtons polls the HAT and sends one event per press (plus
 // repeats for UP/DOWN) until stop is closed.
-func watchButtons(chip *gpioChip, events chan<- button, stop <-chan struct{}) error {
+func watchButtons(chip *gpioChip, events chan<- button, stop <-chan struct{}, rotation func() int) error {
 	lines, err := chip.requestInputPullUp(buttonPins[:], "trufflerr-keys")
 	if err != nil {
 		return fmt.Errorf("buttons: %w", err)
@@ -81,6 +81,7 @@ func watchButtons(chip *gpioChip, events chan<- button, stop <-chan struct{}) er
 			now := time.Now()
 			for i := button(0); i < numButtons; i++ {
 				down := vals[i] == 0
+				logical := buttonForRotation(i, rotation)
 				if down != raw[i] {
 					raw[i] = down // changed: wait for the next sample to confirm
 					continue
@@ -88,10 +89,10 @@ func watchButtons(chip *gpioChip, events chan<- button, stop <-chan struct{}) er
 				if down && !pressed[i] {
 					pressed[i] = true
 					nextRept[i] = now.Add(repeatDelay)
-					emit(events, i)
-				} else if down && pressed[i] && repeats(i) && now.After(nextRept[i]) {
+					emit(events, logical)
+				} else if down && pressed[i] && repeats(logical) && now.After(nextRept[i]) {
 					nextRept[i] = now.Add(repeatEvery)
-					emit(events, i)
+					emit(events, logical)
 				} else if !down && pressed[i] {
 					pressed[i] = false
 				}
@@ -99,6 +100,57 @@ func watchButtons(chip *gpioChip, events chan<- button, stop <-chan struct{}) er
 		}
 	}()
 	return nil
+}
+
+// buttonForRotation rotates directional joystick events to match the current
+// screen orientation. Dedicated keys and the center press are not transformed.
+func buttonForRotation(b button, rotation func() int) button {
+	if rotation == nil {
+		return b
+	}
+	return rotateButton(b, rotation())
+}
+
+// rotateButton maps a physical joystick direction to the corresponding
+// logical direction on a clockwise-rotated display.
+func rotateButton(b button, degrees int) button {
+	degrees = normalizeRotation(degrees)
+	switch degrees {
+	case 90:
+		switch b {
+		case btnUp:
+			return btnLeft
+		case btnRight:
+			return btnUp
+		case btnDown:
+			return btnRight
+		case btnLeft:
+			return btnDown
+		}
+	case 180:
+		switch b {
+		case btnUp:
+			return btnDown
+		case btnRight:
+			return btnLeft
+		case btnDown:
+			return btnUp
+		case btnLeft:
+			return btnRight
+		}
+	case 270:
+		switch b {
+		case btnUp:
+			return btnRight
+		case btnRight:
+			return btnDown
+		case btnDown:
+			return btnLeft
+		case btnLeft:
+			return btnUp
+		}
+	}
+	return b
 }
 
 // emit never blocks the poller: if the UI is busy the event is dropped.

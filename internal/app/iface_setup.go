@@ -1,22 +1,13 @@
 // iface_setup.go
 //
-// Interactive interface selection and automatic monitor-mode setup.
-// Previously this was a manual pre-step the user had to do by hand
-// (see the old header comment in monitor_capture.go); now the
-// program discovers wireless interfaces itself, asks which one to
-// use (recommending a USB adapter, since that's the ath9k_htc/mt76
-// dongle this project targets — see the project's chipset notes —
-// rather than the Pi's onboard SDIO/brcmfmac radio, which usually
-// can't be freed from NetworkManager as easily and isn't the
-// supported target anyway), and drives `ip`/`iw` itself to bring the
-// chosen interface into monitor mode.
+// Capture-interface discovery and Wi-Fi monitor-mode setup. The program
+// enumerates cfg80211 Wi-Fi adapters and Ethernet ARPHRD_ETHER devices;
+// only Wi-Fi interfaces are passed through `ip`/`iw` monitor-mode setup.
+// A USB Wi-Fi adapter is preferred by default when one is available.
 //
-// This still shells out to `ip` and `iw` rather than driving
-// nl80211/rtnetlink directly, for the same reason Controller.hopLoop in
-// monitor_capture.go does: simple, visible with `iw dev <iface> info`
-// while debugging on the actual Pi, and not a bottleneck here since
-// it only runs once at startup (unlike the channel hopper, which
-// runs continuously).
+// This still shells out to `ip` and `iw` rather than driving nl80211/
+// rtnetlink directly: it runs once at startup and keeps the mode changes
+// visible through standard Linux tools while debugging on the target Pi.
 package app
 
 import (
@@ -30,12 +21,19 @@ import (
 	"strings"
 )
 
-// wifiInterface describes one wireless network interface found under
-// /sys/class/net.
+// wifiInterface is the shared record for a capture interface discovered
+// under /sys/class/net. The historical type name is retained to avoid
+// churn in the existing Wi-Fi setup and UI code.
+const (
+	interfaceKindWiFi     = "wifi"
+	interfaceKindEthernet = "ethernet"
+)
+
 type wifiInterface struct {
 	Name   string
 	Driver string // best-effort; "" if it couldn't be resolved
 	IsUSB  bool
+	Kind   string // wifi or ethernet; kept on the same record for the LCD selector
 }
 
 // discoverWifiInterfaces lists interfaces under /sys/class/net that
@@ -62,8 +60,63 @@ func discoverWifiInterfaces() ([]wifiInterface, error) {
 			Name:   name,
 			Driver: resolveDriver(name),
 			IsUSB:  isUSBInterface(name),
+			Kind:   interfaceKindWiFi,
 		})
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// discoverEthernetInterfaces lists non-wireless Ethernet layer-2 interfaces.
+// It intentionally excludes loopback and non-Ethernet link types; bridges,
+// VLAN devices, veth pairs and USB Ethernet adapters remain valid capture targets.
+func discoverEthernetInterfaces() ([]wifiInterface, error) {
+	return discoverEthernetInterfacesAt("/sys/class/net")
+}
+
+func discoverEthernetInterfacesAt(netClassDir string) ([]wifiInterface, error) {
+	entries, err := os.ReadDir(netClassDir)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", netClassDir, err)
+	}
+	var out []wifiInterface
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == "lo" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(netClassDir, name, "phy80211")); err == nil {
+			continue // a wireless interface is enumerated by discoverWifiInterfaces
+		}
+		kindBytes, err := os.ReadFile(filepath.Join(netClassDir, name, "type"))
+		if err != nil {
+			continue
+		}
+		linkType, err := strconv.Atoi(strings.TrimSpace(string(kindBytes)))
+		if err != nil || linkType != 1 { // ARPHRD_ETHER
+			continue
+		}
+		out = append(out, wifiInterface{
+			Name: name, Driver: resolveDriver(name), IsUSB: isUSBInterface(name),
+			Kind: interfaceKindEthernet,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// discoverCaptureInterfaces combines Wi-Fi monitor-capable interfaces and
+// ordinary Ethernet interfaces for the startup selector.
+func discoverCaptureInterfaces() ([]wifiInterface, error) {
+	wireless, err := discoverWifiInterfaces()
+	if err != nil {
+		return nil, err
+	}
+	ethernet, err := discoverEthernetInterfaces()
+	if err != nil {
+		return nil, err
+	}
+	out := append(wireless, ethernet...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
@@ -115,17 +168,19 @@ func isUSBInterface(name string) bool {
 // whatever -iface says).
 func chooseInterfaceInteractive(ifaces []wifiInterface, preferred string) (string, error) {
 	if len(ifaces) == 0 {
-		return "", fmt.Errorf("no wireless interfaces found under /sys/class/net")
+		return "", fmt.Errorf("no capture interfaces found under /sys/class/net")
 	}
 
-	defaultIdx := recommendedInterfaceIndex(ifaces, preferred)
+	defaultIdx := startupDefaultInterfaceIndex(ifaces, preferred)
 
-	fmt.Println("wireless interfaces found:")
+	fmt.Println("capture interfaces found:")
 	for i, w := range ifaces {
 		marker := "  "
 		recommend := ""
-		if w.IsUSB {
-			recommend = " (USB adapter — recommended)"
+		if i == defaultIdx {
+			recommend = " (default)"
+		} else if w.IsUSB {
+			recommend = " (USB)"
 		}
 		if i == defaultIdx {
 			marker = "->"
@@ -134,7 +189,11 @@ func chooseInterfaceInteractive(ifaces []wifiInterface, preferred string) (strin
 		if driver == "" {
 			driver = "unknown driver"
 		}
-		fmt.Printf("%s [%d] %s (%s)%s\n", marker, i+1, w.Name, driver, recommend)
+		kind := "ETH"
+		if w.Kind == interfaceKindWiFi || w.Kind == "" {
+			kind = "WIFI"
+		}
+		fmt.Printf("%s [%d] %s (%s, %s)%s\n", marker, i+1, w.Name, kind, driver, recommend)
 	}
 	fmt.Printf("select interface [%d, %s]: ", defaultIdx+1, ifaces[defaultIdx].Name)
 

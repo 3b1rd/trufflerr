@@ -10,11 +10,10 @@
 //
 // Implements just enough of the pcapng spec (https://pcapng.com/) to
 // produce a valid capture file openable in Wireshark: one Section
-// Header Block, one Interface Description Block (link type 127 =
-// DLT_IEEE802_11_RADIOTAP, since every captured frame we write still
-// has its radiotap header attached), and one Enhanced Packet Block
-// per captured frame. No options are written on any block — an empty
-// options section is valid per the spec.
+// Header Block, one Interface Description Block (link type 127 for
+// radiotap Wi-Fi, or link type 1 for Ethernet), and one Enhanced
+// Packet Block per captured frame. No options are written on any block —
+// an empty options section is valid per the spec.
 
 package app
 
@@ -33,6 +32,7 @@ const (
 
 	byteOrderMagic = 0x1A2B3C4D
 
+	linkTypeEthernet          = 1
 	linkTypeIEEE80211Radiotap = 127
 )
 
@@ -40,25 +40,36 @@ const (
 // concurrent use from multiple goroutines without external locking —
 // this project only ever writes from the single capture loop.
 type PcapNGWriter struct {
-	f *os.File
-	w *bufio.Writer
+	f        *os.File
+	w        *bufio.Writer
+	linkType uint16
 }
 
 // NewPcapNGWriter creates path, writes the Section Header Block and
 // one Interface Description Block, and returns a writer ready for
 // WritePacket calls.
 func NewPcapNGWriter(path string) (*PcapNGWriter, error) {
+	return NewPcapNGWriterWithLinkType(path, linkTypeIEEE80211Radiotap)
+}
+
+// NewPcapNGWriterWithLinkType creates a capture with the selected PCAPNG
+// link-layer type. Ethernet uses LINKTYPE_ETHERNET (1); monitor-mode Wi-Fi
+// uses LINKTYPE_IEEE802_11_RADIOTAP (127).
+func NewPcapNGWriterWithLinkType(path string, linkType uint16) (*PcapNGWriter, error) {
+	if linkType != linkTypeEthernet && linkType != linkTypeIEEE80211Radiotap {
+		return nil, fmt.Errorf("unsupported pcapng link type %d", linkType)
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("create %s: %w", path, err)
 	}
-	pw := &PcapNGWriter{f: f, w: bufio.NewWriter(f)}
+	pw := &PcapNGWriter{f: f, w: bufio.NewWriter(f), linkType: linkType}
 
 	if err := pw.writeSHB(); err != nil {
 		f.Close()
 		return nil, err
 	}
-	if err := pw.writeIDB(); err != nil {
+	if err := pw.writeIDB(linkType); err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -75,18 +86,18 @@ func (pw *PcapNGWriter) writeSHB() error {
 	return pw.writeBlock(blockTypeSHB, body)
 }
 
-func (pw *PcapNGWriter) writeIDB() error {
+func (pw *PcapNGWriter) writeIDB(linkType uint16) error {
 	// link type(2) + reserved(2) + snap len(4, 0 = unlimited)
 	body := make([]byte, 8)
-	binary.LittleEndian.PutUint16(body[0:2], linkTypeIEEE80211Radiotap)
+	binary.LittleEndian.PutUint16(body[0:2], linkType)
 	binary.LittleEndian.PutUint16(body[2:4], 0)
 	binary.LittleEndian.PutUint32(body[4:8], 0)
 	return pw.writeBlock(blockTypeIDB, body)
 }
 
-// WritePacket writes one Enhanced Packet Block for frame (the full
-// raw capture, radiotap header included), timestamped at ts, on
-// interface 0 (the only interface this writer describes).
+// WritePacket writes one Enhanced Packet Block for frame (the complete
+// raw link-layer bytes), timestamped at ts, on interface 0 (the only
+// interface this writer describes).
 func (pw *PcapNGWriter) WritePacket(ts time.Time, frame []byte) error {
 	usec := uint64(ts.UnixMicro())
 	tsHigh := uint32(usec >> 32)

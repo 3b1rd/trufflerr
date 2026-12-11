@@ -3,8 +3,10 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestCaptureFileCloseAndReopen(t *testing.T) {
@@ -52,6 +54,85 @@ func TestCaptureFileCloseAndReopen(t *testing.T) {
 	}
 	if _, _, err := closeCaptureFile(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNextCapturePathIncludesSanitizedInterface(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldWD); err != nil {
+			t.Errorf("restore working directory: %v", err)
+		}
+	})
+	if err := os.MkdirAll("pcapng", 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	first := nextCapturePathForInterface("wlan/0 name")
+	base := filepath.Base(first)
+	if !strings.HasSuffix(base, "_wlan_0_name.pcapng") {
+		t.Fatalf("capture filename = %q, want sanitized interface suffix", base)
+	}
+	if err := os.WriteFile(first, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second := nextCapturePathForInterface("wlan/0 name")
+	if !strings.HasSuffix(filepath.Base(second), "_wlan_0_name_01.pcapng") {
+		t.Fatalf("duplicate capture filename = %q, want _01 suffix", filepath.Base(second))
+	}
+}
+
+func TestNextCapturePathUsesCompactTimestampAndInterface(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldWD); err != nil {
+			t.Errorf("restore working directory: %v", err)
+		}
+	})
+	if err := os.MkdirAll("pcapng", 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	started := time.Date(2026, time.December, 11, 21, 15, 59, 0, time.Local)
+	first := nextCapturePathForInterfaceAt("wlan0", started)
+	if got, want := filepath.ToSlash(first), "pcapng/261211_2115_wlan0.pcapng"; got != want {
+		t.Fatalf("first capture path = %q, want %q", got, want)
+	}
+	if err := os.WriteFile(first, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second := nextCapturePathForInterfaceAt("wlan0", started)
+	if got, want := filepath.ToSlash(second), "pcapng/261211_2115_wlan0_01.pcapng"; got != want {
+		t.Fatalf("duplicate capture path = %q, want %q", got, want)
+	}
+}
+
+func TestSanitizeCaptureInterfaceName(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"wlan0", "wlan0"},
+		{"enp3s0", "enp3s0"},
+		{"wlan/0 name", "wlan_0_name"},
+		{"../../", ""},
+		{"", ""},
+	} {
+		if got := sanitizeCaptureInterfaceName(tc.in); got != tc.want {
+			t.Errorf("sanitizeCaptureInterfaceName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
 

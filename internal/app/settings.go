@@ -11,11 +11,15 @@ import (
 // AppSettings stores the small set of preferences needed for unattended
 // boots. Command-line flags take precedence over values in this file.
 type AppSettings struct {
-	Interface string       `json:"interface,omitempty"`
-	Channels  []int        `json:"channels,omitempty"`
-	DwellMS   int          `json:"dwell_ms,omitempty"`
-	Filter    FilterConfig `json:"filter"`
-	Theme     string       `json:"theme,omitempty"`
+	Interface                 string       `json:"interface,omitempty"`
+	InterfaceType             string       `json:"interface_type,omitempty"`
+	Channels                  []int        `json:"channels,omitempty"`
+	DwellMS                   int          `json:"dwell_ms,omitempty"`
+	Filter                    FilterConfig `json:"filter"`
+	Theme                     string       `json:"theme,omitempty"`
+	Rotation                  int          `json:"rotation,omitempty"`
+	SplashEnabled             bool         `json:"splash_enabled"`
+	SkipInterfaceSelectorOnce bool         `json:"skip_interface_selector_once,omitempty"`
 }
 
 type settingsStore struct {
@@ -26,7 +30,7 @@ type settingsStore struct {
 }
 
 func loadSettings(path string) (*settingsStore, error) {
-	s := &settingsStore{path: path}
+	s := &settingsStore{path: path, data: AppSettings{SplashEnabled: true}}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -47,6 +51,18 @@ func (s *settingsStore) snapshot() AppSettings {
 	out := s.data
 	out.Channels = append([]int(nil), s.data.Channels...)
 	return out
+}
+
+func (s *settingsStore) consumeInterfaceSelectorSkip() (bool, error) {
+	current := s.snapshot()
+	if !current.SkipInterfaceSelectorOnce {
+		return false, nil
+	}
+	current.SkipInterfaceSelectorOnce = false
+	if err := s.save(current); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *settingsStore) save(data AppSettings) error {
@@ -78,10 +94,30 @@ func (s *settingsStore) save(data AppSettings) error {
 	return nil
 }
 
-func settingsFromFlags(cfg AppSettings, channels []int, dwellMS int, filter FilterConfig, iface string) AppSettings {
+func settingsFromFlags(cfg AppSettings, channels []int, dwellMS int, filter FilterConfig, iface, interfaceType string) AppSettings {
 	cfg.Interface = iface
+	cfg.InterfaceType = normalizeInterfaceKind(interfaceType)
 	cfg.Channels = append([]int(nil), channels...)
 	cfg.DwellMS = dwellMS
 	cfg.Filter = filter
+	cfg.Rotation = normalizeRotation(cfg.Rotation)
 	return cfg
+}
+
+func normalizeRotation(degrees int) int {
+	switch degrees {
+	case 0, 90, 180, 270:
+		return degrees
+	default:
+		return 0
+	}
+}
+
+func normalizeInterfaceKind(kind string) string {
+	switch kind {
+	case interfaceKindWiFi, interfaceKindEthernet:
+		return kind
+	default:
+		return interfaceKindWiFi
+	}
 }

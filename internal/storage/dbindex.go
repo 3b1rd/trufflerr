@@ -1,14 +1,10 @@
 // dbindex.go
 //
-// SQLite index over what's already being captured: a queryable
-// BSSID/SSID/vendor/RSSI history layered on top of the pcapng files
-// in ./pcapng/ and the by-vendor/ index (storage.go). None of this
-// replaces either of those — the pcapng files remain the only
-// lossless record, and by-vendor/index.txt remains the cheap
-// "which files have vendor X" pointer. This file answers questions
-// those two can't: "how has BSSID X's RSSI moved over time", "which
-// SSIDs has this BSSID broadcast", "which (BSSID,station) pairs have
-// a crackable handshake and in which pcap file".
+// SQLite index over observed Wi-Fi and Ethernet metadata layered on
+// top of the pcapng files and flat by-vendor/ indexes. PCAPNG remains
+// the lossless record; the database stores searchable summaries such
+// as BSSID/SSID/RSSI history, handshake observations, and rate-limited
+// Ethernet MAC/IP/vendor sightings.
 //
 // DRIVER: modernc.org/sqlite, a pure-Go SQLite implementation — not
 // mattn/go-sqlite3, which needs cgo and so can't cross-compile with
@@ -92,6 +88,16 @@ CREATE TABLE IF NOT EXISTS handshakes (
 	pcap_file  TEXT,
 	PRIMARY KEY (bssid, station)
 );
+
+CREATE TABLE IF NOT EXISTS devices (
+	mac         TEXT PRIMARY KEY,
+	vendor      TEXT,
+	last_ip     TEXT,
+	sightings   INTEGER NOT NULL DEFAULT 0,
+	first_seen  INTEGER NOT NULL,
+	last_seen   INTEGER NOT NULL,
+	pcap_file   TEXT
+);
 `
 
 // indexDB wraps the *sql.DB plus the per-BSSID RSSI-sample throttle
@@ -101,8 +107,9 @@ CREATE TABLE IF NOT EXISTS handshakes (
 type IndexDB struct {
 	db *sql.DB
 
-	mu             sync.Mutex
-	lastRSSISample map[[6]byte]time.Time
+	mu               sync.Mutex
+	lastRSSISample   map[[6]byte]time.Time
+	lastDeviceSample map[[6]byte]time.Time
 }
 
 // rssiSampleInterval is the minimum time between rssi_history rows
@@ -131,7 +138,10 @@ func OpenIndexDB(path string) (*IndexDB, error) {
 		db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
-	return &IndexDB{db: db, lastRSSISample: map[[6]byte]time.Time{}}, nil
+	return &IndexDB{
+		db: db, lastRSSISample: map[[6]byte]time.Time{},
+		lastDeviceSample: map[[6]byte]time.Time{},
+	}, nil
 }
 
 func (idx *IndexDB) Close() error {
@@ -221,6 +231,39 @@ func (idx *IndexDB) RecordHandshakeSighting(bssid, station [6]byte, msgFlag int,
 	`, bssidStr, stationStr, msgFlag, now, now, pcapFile)
 	if err != nil {
 		fmt.Printf("dbindex: upsert handshake %s/%s: %v\n", bssidStr, stationStr, err)
+	}
+}
+
+// RecordDeviceSighting stores a rate-limited Ethernet endpoint observation.
+// A five-second per-MAC throttle prevents busy links from turning the metadata
+// database into a packet-by-packet log; the PCAPNG remains the lossless record.
+func (idx *IndexDB) RecordDeviceSighting(mac [6]byte, ip, vendor, pcapFile string) {
+	if idx == nil || idx.db == nil || mac == [6]byte{} || mac[0]&0x01 != 0 {
+		return // ignore zero, broadcast and multicast addresses
+	}
+	now := time.Now()
+	idx.mu.Lock()
+	last := idx.lastDeviceSample[mac]
+	if !last.IsZero() && now.Sub(last) < 5*time.Second {
+		idx.mu.Unlock()
+		return
+	}
+	idx.lastDeviceSample[mac] = now
+	idx.mu.Unlock()
+
+	nowUnix := now.Unix()
+	_, err := idx.db.Exec(`
+		INSERT INTO devices (mac, vendor, last_ip, sightings, first_seen, last_seen, pcap_file)
+		VALUES (?, ?, ?, 1, ?, ?, ?)
+		ON CONFLICT(mac) DO UPDATE SET
+			vendor = CASE WHEN excluded.vendor != '' THEN excluded.vendor ELSE devices.vendor END,
+			last_ip = CASE WHEN excluded.last_ip != '' THEN excluded.last_ip ELSE devices.last_ip END,
+			sightings = devices.sightings + 1,
+			last_seen = excluded.last_seen,
+			pcap_file = excluded.pcap_file
+	`, formatMAC(mac), vendor, ip, nowUnix, nowUnix, pcapFile)
+	if err != nil {
+		fmt.Printf("dbindex: upsert Ethernet device %s: %v\n", formatMAC(mac), err)
 	}
 }
 

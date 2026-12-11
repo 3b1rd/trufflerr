@@ -19,6 +19,8 @@ type PacketInfo struct {
 	RSSI         int8
 	HasRSSI      bool
 	Channel      int
+	VLANID       uint16
+	HasVLAN      bool
 	Frame        string
 	Protocol     string
 	SourceMAC    string
@@ -44,7 +46,7 @@ var livePacketLedger = packetLedger{
 	latest: make(map[string]PacketInfo),
 }
 
-var protocolFilters = []string{"ALL", "TCP", "UDP", "DNS", "HTTP", "ICMP"}
+var protocolFilters = []string{"ALL", "TCP", "UDP", "DNS", "HTTP", "ICMP", "ARP", "EAPOL", "LLDP", "DHCP", "NTP"}
 
 func validProtocolFilter(s string) bool {
 	for _, v := range protocolFilters {
@@ -62,13 +64,23 @@ func protocolMatches(filter, protocol string) bool {
 	case "TCP":
 		return protocol == "TCP" || protocol == "HTTP" || protocol == "TLS"
 	case "UDP":
-		return protocol == "UDP" || protocol == "DNS"
+		return protocol == "UDP" || protocol == "DNS" || protocol == "DHCP" || protocol == "NTP"
 	case "DNS":
 		return protocol == "DNS"
 	case "HTTP":
 		return protocol == "HTTP"
 	case "ICMP":
 		return protocol == "ICMP" || protocol == "ICMPv6"
+	case "ARP":
+		return protocol == "ARP"
+	case "EAPOL":
+		return protocol == "EAPOL"
+	case "LLDP":
+		return protocol == "LLDP"
+	case "DHCP":
+		return protocol == "DHCP"
+	case "NTP":
+		return protocol == "NTP"
 	default:
 		return false
 	}
@@ -78,13 +90,7 @@ func (l *packetLedger) add(p PacketInfo) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.counts["ALL"]++
-	if protocolMatches("TCP", p.Protocol) {
-		l.counts["TCP"]++
-	}
-	if protocolMatches("UDP", p.Protocol) {
-		l.counts["UDP"]++
-	}
-	for _, filter := range []string{"DNS", "HTTP", "ICMP"} {
+	for _, filter := range protocolFilters[1:] {
 		if protocolMatches(filter, p.Protocol) {
 			l.counts[filter]++
 		}
@@ -143,6 +149,99 @@ func resetPacketLedger() {
 // active PCAPNG file. Its result is for the LCD only and never filters capture.
 func observeCapturedFrame(frame []byte, radiotapLen int, rssi int8, hasRSSI bool, channel int) {
 	livePacketLedger.add(decodePacketInfo(frame, radiotapLen, rssi, hasRSSI, channel))
+}
+
+func observeCapturedEthernetFrame(frame []byte) PacketInfo {
+	info := decodeEthernetPacketInfo(frame)
+	livePacketLedger.add(info)
+	observeEthernetOverview(info)
+	return info
+}
+
+// decodeEthernetPacketInfo parses Ethernet II with optional stacked VLAN
+// headers, then reuses the IPv4/IPv6 and transport decoders shared with Wi-Fi.
+func decodeEthernetPacketInfo(frame []byte) PacketInfo {
+	p := PacketInfo{
+		At: time.Now(), Length: len(frame), Frame: "ETHERNET", Protocol: "OTHER",
+	}
+	previewLen := len(frame)
+	if previewLen > 8 {
+		previewLen = 8
+	}
+	if previewLen > 0 {
+		p.HexPreview = hex.EncodeToString(frame[:previewLen])
+		var ascii strings.Builder
+		for _, b := range frame[:previewLen] {
+			if b >= 0x20 && b <= 0x7e {
+				ascii.WriteByte(b)
+			} else {
+				ascii.WriteByte('.')
+			}
+		}
+		p.ASCIIPreview = ascii.String()
+	}
+	if len(frame) < 14 {
+		p.Frame = "ETH SHORT"
+		return p
+	}
+	p.DestMAC = formatMACBytes(frame[0:6])
+	p.SourceMAC = formatMACBytes(frame[6:12])
+	etherType := binary.BigEndian.Uint16(frame[12:14])
+	offset := 14
+	for depth := 0; depth < 4 && isVLANTag(etherType); depth++ {
+		if len(frame) < offset+4 {
+			p.Protocol = "VLAN"
+			p.Frame = "ETH VLAN"
+			return p
+		}
+		tci := binary.BigEndian.Uint16(frame[offset : offset+2])
+		p.VLANID = tci & 0x0fff
+		p.HasVLAN = true
+		etherType = binary.BigEndian.Uint16(frame[offset+2 : offset+4])
+		offset += 4
+	}
+	if p.HasVLAN {
+		p.Frame = "ETH VLAN"
+	}
+	payload := frame[offset:]
+	switch etherType {
+	case 0x0800: // IPv4
+		decodeIPv4(&p, payload)
+	case 0x86dd: // IPv6
+		decodeIPv6(&p, payload)
+	case 0x0806: // ARP
+		decodeARP(&p, payload)
+	case 0x888e:
+		p.Protocol = "EAPOL"
+	case 0x88cc:
+		p.Protocol = "LLDP"
+	case 0x8863, 0x8864:
+		p.Protocol = "PPPoE"
+	case 0x8847, 0x8848:
+		p.Protocol = "MPLS"
+	default:
+		p.Protocol = "ETHERNET"
+	}
+	return p
+}
+
+func isVLANTag(etherType uint16) bool {
+	switch etherType {
+	case 0x8100, 0x88a8, 0x9100:
+		return true
+	default:
+		return false
+	}
+}
+
+func decodeARP(p *PacketInfo, arp []byte) {
+	p.Protocol = "ARP"
+	if len(arp) < 28 || binary.BigEndian.Uint16(arp[0:2]) != 1 ||
+		binary.BigEndian.Uint16(arp[2:4]) != 0x0800 || arp[4] != 6 || arp[5] != 4 {
+		return
+	}
+	p.SourceIP = net.IP(arp[14:18]).String()
+	p.DestIP = net.IP(arp[24:28]).String()
 }
 
 func decodePacketInfo(frame []byte, radiotapLen int, rssi int8, hasRSSI bool, channel int) PacketInfo {
@@ -304,9 +403,50 @@ func decodeIPv6(p *PacketInfo, ip []byte) {
 	}
 	p.SourceIP = net.IP(ip[8:24]).String()
 	p.DestIP = net.IP(ip[24:40]).String()
-	// Extension headers are intentionally not walked yet. A common direct
-	// TCP/UDP/ICMPv6 next-header can be decoded without guessing offsets.
-	decodeTransport(p, ip[6], ip[40:])
+	nextHeader := ip[6]
+	payload := ip[40:]
+	// Walk the common IPv6 extension headers with strict bounds checks.
+	// Limit the chain length so malformed packets cannot monopolize the UI loop.
+	for depth := 0; depth < 8; depth++ {
+		switch nextHeader {
+		case 0, 43, 60, 135, 139, 140: // hop-by-hop, routing, destination, mobility, HIP, Shim6
+			if len(payload) < 2 {
+				return
+			}
+			headerLen := (int(payload[1]) + 1) * 8
+			if headerLen > len(payload) {
+				return
+			}
+			nextHeader = payload[0]
+			payload = payload[headerLen:]
+		case 44: // fragment
+			if len(payload) < 8 {
+				return
+			}
+			fragmentOffset := binary.BigEndian.Uint16(payload[2:4]) & 0xfff8
+			nextHeader = payload[0]
+			payload = payload[8:]
+			if fragmentOffset != 0 {
+				return // non-initial fragments do not contain the transport header
+			}
+		case 51: // authentication header
+			if len(payload) < 2 {
+				return
+			}
+			headerLen := (int(payload[1]) + 2) * 4
+			if headerLen > len(payload) {
+				return
+			}
+			nextHeader = payload[0]
+			payload = payload[headerLen:]
+		case 50: // ESP payload is encrypted
+			p.Protocol = "ENCRYPTED"
+			return
+		default:
+			decodeTransport(p, nextHeader, payload)
+			return
+		}
+	}
 }
 
 func decodeTransport(p *PacketInfo, nextHeader byte, payload []byte) {
@@ -332,8 +472,13 @@ func decodeTransport(p *PacketInfo, nextHeader byte, payload []byte) {
 		p.SourcePort = binary.BigEndian.Uint16(payload[0:2])
 		p.DestPort = binary.BigEndian.Uint16(payload[2:4])
 		p.HasPorts = true
-		if p.SourcePort == 53 || p.DestPort == 53 || p.SourcePort == 5353 || p.DestPort == 5353 {
+		switch {
+		case p.SourcePort == 53 || p.DestPort == 53 || p.SourcePort == 5353 || p.DestPort == 5353 || p.SourcePort == 5355 || p.DestPort == 5355:
 			p.Protocol = "DNS"
+		case p.SourcePort == 67 || p.DestPort == 67 || p.SourcePort == 68 || p.DestPort == 68:
+			p.Protocol = "DHCP"
+		case p.SourcePort == 123 || p.DestPort == 123:
+			p.Protocol = "NTP"
 		}
 	case 1:
 		p.Protocol = "ICMP"
@@ -401,4 +546,47 @@ func resetNetworkOverview() {
 	liveNetworks.strongest = networkObservation{}
 	liveNetworks.haveBest = false
 	liveNetworks.mu.Unlock()
+	liveEthernetOverview.mu.Lock()
+	liveEthernetOverview.devices = make(map[string]bool)
+	liveEthernetOverview.latest = PacketInfo{}
+	liveEthernetOverview.haveLatest = false
+	liveEthernetOverview.mu.Unlock()
+}
+
+var liveEthernetOverview = struct {
+	mu         sync.RWMutex
+	devices    map[string]bool
+	latest     PacketInfo
+	haveLatest bool
+}{devices: make(map[string]bool)}
+
+func observeEthernetOverview(info PacketInfo) {
+	liveEthernetOverview.mu.Lock()
+	if isUnicastMAC(info.SourceMAC) {
+		liveEthernetOverview.devices[info.SourceMAC] = true
+	}
+	if isUnicastMAC(info.DestMAC) {
+		liveEthernetOverview.devices[info.DestMAC] = true
+	}
+	liveEthernetOverview.latest = info
+	liveEthernetOverview.haveLatest = true
+	liveEthernetOverview.mu.Unlock()
+}
+
+func ethernetOverviewSnapshot() (int, PacketInfo, bool) {
+	liveEthernetOverview.mu.RLock()
+	defer liveEthernetOverview.mu.RUnlock()
+	return len(liveEthernetOverview.devices), liveEthernetOverview.latest, liveEthernetOverview.haveLatest
+}
+
+func isUnicastMAC(value string) bool {
+	mac, err := net.ParseMAC(value)
+	if err != nil || len(mac) != 6 || mac[0]&0x01 != 0 {
+		return false
+	}
+	var allZero byte
+	for _, octet := range mac {
+		allZero |= octet
+	}
+	return allZero != 0
 }

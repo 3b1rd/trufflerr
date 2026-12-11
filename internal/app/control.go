@@ -118,18 +118,25 @@ func buildChannelPresets(initial []int) []chanPreset {
 
 // Controller holds the live capture settings.
 type Controller struct {
-	mu            sync.Mutex
-	fd            int // capture socket, -1 until attachSocket
-	filterOK      bool
-	filter        FilterConfig
-	dwell         time.Duration
-	presets       []chanPreset
-	preset        int
-	iface         string // active interface; socket and hopper remain bound to this
-	selectedIface string // persisted selection for the next process start
-	interfaces    []string
-	theme         string
-	onChange      func()
+	mu                 sync.Mutex
+	fd                 int // capture socket, -1 until attachSocket
+	filterOK           bool
+	filter             FilterConfig
+	dwell              time.Duration
+	presets            []chanPreset
+	preset             int
+	iface              string // active interface; socket and hopper remain bound to this
+	ifaceKind          string // active capture link type: wifi or ethernet
+	selectedIface      string // persisted selection for the next process start
+	selectedKind       string
+	interfaces         []wifiInterface
+	theme              string
+	rotation           int
+	splashEnabled      bool
+	onChange           func()
+	onRotation         func(int) error
+	onInterfaceRestart func() error
+	onServiceRestart   func() error
 }
 
 func newController(iface string, channels []int, dwell time.Duration, filter FilterConfig) *Controller {
@@ -140,8 +147,12 @@ func newController(iface string, channels []int, dwell time.Duration, filter Fil
 		dwell:         dwell,
 		presets:       buildChannelPresets(channels),
 		iface:         iface,
+		ifaceKind:     interfaceKindWiFi,
 		selectedIface: iface,
+		selectedKind:  interfaceKindWiFi,
 		theme:         "Teal",
+		rotation:      0,
+		splashEnabled: true,
 	}
 }
 
@@ -261,16 +272,37 @@ func (c *Controller) Interface() string {
 	return c.selectedIface
 }
 
-// SetInterfaces records the interfaces discovered during startup for the
-// LCD selector. The socket remains bound to the startup interface, so a
-// selection is persisted for the next launch rather than hot-swapped.
+func (c *Controller) InterfaceKind() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ifaceKind
+}
+
+func (c *Controller) SelectedInterfaceLabel() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	kind := "WIFI"
+	if c.selectedKind == interfaceKindEthernet {
+		kind = "ETH"
+	}
+	return c.selectedIface + " " + kind
+}
+
+// SetInterfaceKind records the kind of the active socket and saved selection.
+func (c *Controller) SetInterfaceKind(kind string) {
+	kind = normalizeInterfaceKind(kind)
+	c.mu.Lock()
+	c.ifaceKind = kind
+	c.selectedKind = kind
+	c.mu.Unlock()
+}
+
+// SetInterfaces records all discovered capture interfaces for the LCD selector.
+// A selection is persisted for the next launch rather than hot-swapped.
 func (c *Controller) SetInterfaces(ifaces []wifiInterface) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.interfaces = c.interfaces[:0]
-	for _, iface := range ifaces {
-		c.interfaces = append(c.interfaces, iface.Name)
-	}
+	c.interfaces = append(c.interfaces[:0], ifaces...)
 }
 
 // CycleInterface changes the saved startup interface. A closed capture file
@@ -286,18 +318,65 @@ func (c *Controller) CycleInterface(dir int) bool {
 		return false
 	}
 	idx := 0
-	for i, name := range c.interfaces {
-		if name == c.selectedIface {
+	for i, iface := range c.interfaces {
+		if iface.Name == c.selectedIface {
 			idx = i
 			break
 		}
 	}
 	n := len(c.interfaces)
 	idx = ((idx+dir)%n + n) % n
-	c.selectedIface = c.interfaces[idx]
+	c.selectedIface = c.interfaces[idx].Name
+	c.selectedKind = normalizeInterfaceKind(c.interfaces[idx].Kind)
 	c.mu.Unlock()
 	c.notifyChange()
 	return true
+}
+
+func (c *Controller) InterfaceChanged() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.selectedIface != c.iface || normalizeInterfaceKind(c.selectedKind) != normalizeInterfaceKind(c.ifaceKind)
+}
+
+func (c *Controller) SetOnInterfaceRestart(fn func() error) {
+	c.mu.Lock()
+	c.onInterfaceRestart = fn
+	c.mu.Unlock()
+}
+
+func (c *Controller) RequestInterfaceRestart() error {
+	if captureRunning.Load() || captureFileOpen() {
+		return fmt.Errorf("save and stop the active capture before changing interfaces")
+	}
+	if !c.InterfaceChanged() {
+		return fmt.Errorf("the selected interface has not changed")
+	}
+	c.mu.Lock()
+	restart := c.onInterfaceRestart
+	c.mu.Unlock()
+	if restart == nil {
+		return fmt.Errorf("service restart is unavailable")
+	}
+	return restart()
+}
+
+func (c *Controller) SetOnServiceRestart(fn func() error) {
+	c.mu.Lock()
+	c.onServiceRestart = fn
+	c.mu.Unlock()
+}
+
+// RequestServiceRestart asks systemd to restart the application service.
+// The normal SIGTERM shutdown path flushes and closes the active capture.
+func (c *Controller) RequestServiceRestart() error {
+	c.mu.Lock()
+	restart := c.onServiceRestart
+	c.mu.Unlock()
+	if restart == nil {
+		return fmt.Errorf("service restart is unavailable")
+	}
+	return restart()
 }
 
 func (c *Controller) CaptureFileOpen() bool   { return captureFileOpen() }
@@ -315,8 +394,15 @@ func (c *Controller) StartNewFile() (string, error) {
 	if captureFileOpen() {
 		return "", errCaptureAlreadyOpen
 	}
-	path := takeInitialCapturePath()
-	if err := openCaptureFile(path); err != nil {
+	if c.InterfaceChanged() {
+		return "", fmt.Errorf("the selected interface has changed; restart the service before recording")
+	}
+	path := takeInitialCapturePath(c.Interface())
+	linkType := uint16(linkTypeIEEE80211Radiotap)
+	if c.InterfaceKind() == interfaceKindEthernet {
+		linkType = linkTypeEthernet
+	}
+	if err := openCaptureFileWithLinkType(path, linkType); err != nil {
 		return "", err
 	}
 	resetPacketLedger()
@@ -386,15 +472,85 @@ func (c *Controller) CycleTheme(dir int) string {
 	return name
 }
 
+func (c *Controller) Rotation() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return normalizeRotation(c.rotation)
+}
+
+func (c *Controller) SetRotation(degrees int) bool {
+	degrees = normalizeRotation(degrees)
+	c.mu.Lock()
+	changed := c.rotation != degrees
+	c.rotation = degrees
+	apply := c.onRotation
+	c.mu.Unlock()
+	if apply != nil {
+		if err := apply(degrees); err != nil {
+			log.Printf("applying LCD rotation: %v", err)
+		}
+	}
+	if changed {
+		c.notifyChange()
+	}
+	return changed
+}
+
+func (c *Controller) SplashEnabled() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.splashEnabled
+}
+
+func (c *Controller) SetSplashEnabled(enabled bool) bool {
+	c.mu.Lock()
+	changed := c.splashEnabled != enabled
+	c.splashEnabled = enabled
+	c.mu.Unlock()
+	if changed {
+		c.notifyChange()
+	}
+	return changed
+}
+
+func (c *Controller) CycleRotation(dir int) int {
+	if dir == 0 {
+		return c.Rotation()
+	}
+	c.mu.Lock()
+	idx := normalizeRotation(c.rotation) / 90
+	idx = ((idx+dir)%4 + 4) % 4
+	c.rotation = idx * 90
+	degrees := c.rotation
+	apply := c.onRotation
+	c.mu.Unlock()
+	if apply != nil {
+		if err := apply(degrees); err != nil {
+			log.Printf("applying LCD rotation: %v", err)
+		}
+	}
+	c.notifyChange()
+	return degrees
+}
+
+func (c *Controller) SetOnRotationChange(fn func(int) error) {
+	c.mu.Lock()
+	c.onRotation = fn
+	c.mu.Unlock()
+}
+
 func (c *Controller) Settings() AppSettings {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return AppSettings{
-		Interface: c.selectedIface,
-		Channels:  append([]int(nil), c.presets[c.preset].channels...),
-		DwellMS:   int(c.dwell.Milliseconds()),
-		Filter:    c.filter,
-		Theme:     c.theme,
+		Interface:     c.selectedIface,
+		InterfaceType: normalizeInterfaceKind(c.selectedKind),
+		Channels:      append([]int(nil), c.presets[c.preset].channels...),
+		DwellMS:       int(c.dwell.Milliseconds()),
+		Filter:        c.filter,
+		Theme:         c.theme,
+		Rotation:      normalizeRotation(c.rotation),
+		SplashEnabled: c.splashEnabled,
 	}
 }
 
@@ -417,6 +573,10 @@ func (c *Controller) RequestExit(powerOff bool) {
 func (c *Controller) hopLoop() {
 	idx := 0
 	for {
+		if c.InterfaceKind() != interfaceKindWiFi {
+			time.Sleep(250 * time.Millisecond)
+			continue
+		}
 		if !captureRunning.Load() {
 			time.Sleep(100 * time.Millisecond)
 			continue

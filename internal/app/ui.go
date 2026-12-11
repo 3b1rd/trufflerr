@@ -73,6 +73,7 @@ type ui struct {
 	storageBytes     int64
 	storageStatsOK   bool
 	filterMode       string
+	key3RestartAt    time.Time
 }
 
 func staticIcon(ic *icon) func() *icon { return func() *icon { return ic } }
@@ -123,6 +124,10 @@ func newUI(ctl *Controller) *ui {
 					ctl.ToggleRunning()
 					return
 				}
+				if ctl.InterfaceChanged() {
+					u.setNotice("RESTART REQUIRED")
+					return
+				}
 				if _, err := ctl.StartNewFile(); err != nil {
 					u.setNotice("START ERROR")
 					log.Printf("start capture: %v", err)
@@ -159,6 +164,10 @@ func newUI(ctl *Controller) *ui {
 					u.setNotice("SAVE CURRENT FILE FIRST")
 					return
 				}
+				if ctl.InterfaceChanged() {
+					u.setNotice("RESTART REQUIRED")
+					return
+				}
 				_, err := ctl.StartNewFile()
 				if err != nil {
 					u.setNotice("START ERROR")
@@ -174,31 +183,69 @@ func newUI(ctl *Controller) *ui {
 		{icon: staticIcon(iconFolder), label: "File since", value: func() string { return pcapDisplayTime(currentCapturePath()) }},
 	}
 
+	var interfaceConfirmAt time.Time
 	radioItems := []*menuItem{
 		{
-			icon: staticIcon(iconWifi), label: "Interface", value: ctl.Interface, adjustable: true,
-			do: func(a action) {
-				dir := 1
-				if a == actLeft {
-					dir = -1
-				} else if a != actRight {
-					return
+			icon: staticIcon(iconEthernet), label: "Interface", adjustable: true,
+			value: func() string {
+				if !interfaceConfirmAt.IsZero() && time.Since(interfaceConfirmAt) < confirmWindow {
+					return "PRESS AGAIN"
 				}
-				if !ctl.CycleInterface(dir) {
-					if ctl.CaptureFileOpen() || ctl.Running() {
-						u.setNotice("SAVE & STOP FIRST")
-					} else {
-						u.setNotice("NO OTHER RADIO")
-					}
-					return
-				}
-				u.setNotice("SAVED - RESTART")
+				return ctl.SelectedInterfaceLabel()
 			},
-			hint: "L/R:select",
+			do: func(a action) {
+				if a == actLeft || a == actRight {
+					interfaceConfirmAt = time.Time{}
+					dir := 1
+					if a == actLeft {
+						dir = -1
+					}
+					if !ctl.CycleInterface(dir) {
+						if ctl.CaptureFileOpen() || ctl.Running() {
+							u.setNotice("SAVE & STOP FIRST")
+						} else {
+							u.setNotice("NO OTHER RADIO")
+						}
+						return
+					}
+					u.setNotice("PRESS OK TWICE TO RESTART")
+					return
+				}
+				if a != actPress {
+					return
+				}
+				if !ctl.InterfaceChanged() {
+					interfaceConfirmAt = time.Time{}
+					u.setNotice("INTERFACE UNCHANGED")
+					return
+				}
+				if !interfaceConfirmAt.IsZero() && time.Since(interfaceConfirmAt) < confirmWindow {
+					interfaceConfirmAt = time.Time{}
+					if err := ctl.RequestInterfaceRestart(); err != nil {
+						u.setNotice("RESTART FAILED")
+						log.Printf("restart after interface change: %v", err)
+						return
+					}
+					u.setNotice("RESTARTING...")
+					return
+				}
+				interfaceConfirmAt = time.Now()
+				u.setNotice("PRESS OK AGAIN TO CONFIRM")
+			},
+			cancel: func() { interfaceConfirmAt = time.Time{} },
+			hint:   "L/R:select OKx2",
 		},
 		{
-			icon: staticIcon(iconRadio), label: "Channels", value: ctl.ChannelLabel, adjustable: true,
+			icon: staticIcon(iconRadio), label: "Channels", value: func() string {
+				if ctl.InterfaceKind() != interfaceKindWiFi {
+					return "n/a"
+				}
+				return ctl.ChannelLabel()
+			}, adjustable: true,
 			do: func(a action) {
+				if ctl.InterfaceKind() != interfaceKindWiFi {
+					return
+				}
 				if a == actLeft {
 					ctl.CycleChannels(-1)
 				} else {
@@ -209,8 +256,16 @@ func newUI(ctl *Controller) *ui {
 		},
 		{
 			icon: staticIcon(iconClock), label: "Dwell", adjustable: true,
-			value: func() string { return fmt.Sprintf("%dms", ctl.Dwell().Milliseconds()) },
+			value: func() string {
+				if ctl.InterfaceKind() != interfaceKindWiFi {
+					return "n/a"
+				}
+				return fmt.Sprintf("%dms", ctl.Dwell().Milliseconds())
+			},
 			do: func(a action) {
+				if ctl.InterfaceKind() != interfaceKindWiFi {
+					return
+				}
 				if a == actLeft {
 					ctl.AdjustDwell(-1)
 				} else if a == actRight {
@@ -303,6 +358,18 @@ func newUI(ctl *Controller) *ui {
 			},
 			hint: "L/R:color",
 		},
+		{
+			icon: staticIcon(iconRotate), label: "Rotation", adjustable: true,
+			value: func() string { return fmt.Sprintf("%d°", ctl.Rotation()) },
+			do: func(a action) {
+				if a == actLeft {
+					ctl.CycleRotation(-1)
+				} else if a == actRight {
+					ctl.CycleRotation(+1)
+				}
+			},
+			hint: "L/R:rotate",
+		},
 	}
 
 	// Files groups the mini file-manager actions and the former System > Storage
@@ -347,14 +414,32 @@ func newUI(ctl *Controller) *ui {
 		}},
 		{icon: staticIcon(iconFolder), label: "Export", value: func() string { return filepath.Join(storage.PcapDir, "exports") }},
 	}
+	restartItem := u.confirmItem(iconRestart, "Restart", func() { u.requestServiceRestart() })
+	restartItem.hint = "OKx2/KEY3x2"
 	systemItems := []*menuItem{
+		{
+			icon: staticIcon(iconSettings), label: "Startup splash", adjustable: true,
+			value: func() string {
+				if ctl.SplashEnabled() {
+					return "ON"
+				}
+				return "OFF"
+			},
+			do: func(a action) {
+				if a == actLeft || a == actRight || a == actPress {
+					ctl.SetSplashEnabled(!ctl.SplashEnabled())
+				}
+			},
+			hint: "L/R:toggle",
+		},
+		restartItem,
 		u.confirmItem(iconExit, "Exit", func() { ctl.RequestExit(false) }),
 		u.confirmItem(iconPower, "Power off", func() { ctl.RequestExit(true) }),
 	}
 
 	u.items = []*menuItem{
 		folder("Capture", iconFolder, captureItems...),
-		folder("Radio", iconRadio, radioItems...),
+		folder("Network", iconWifi, radioItems...),
 		folder("Filters", iconFilter, filterItems...),
 		folder("Analyzer", iconBars, analyzerItems...),
 		folder("Appearance", iconPalette, appearanceItems...),
@@ -502,6 +587,12 @@ func packetDetailMenu(read func() (PacketInfo, bool)) []*menuItem {
 		{icon: staticIcon(iconWifi), label: "Source", value: value(func(p PacketInfo) string { return packetEndpoint(p.SourceIP, p.SourceMAC) })},
 		{icon: staticIcon(iconWifi), label: "Destination", value: value(func(p PacketInfo) string { return packetEndpoint(p.DestIP, p.DestMAC) })},
 		{icon: staticIcon(iconBars), label: "Ports", value: value(packetPorts)},
+		{icon: staticIcon(iconGrid), label: "VLAN", value: value(func(p PacketInfo) string {
+			if !p.HasVLAN {
+				return "n/a"
+			}
+			return strconv.Itoa(int(p.VLANID))
+		})},
 		{icon: staticIcon(iconFolder), label: "Length", value: value(func(p PacketInfo) string { return fmt.Sprintf("%d B", p.Length) })},
 		{icon: staticIcon(iconRadio), label: "RSSI", value: value(func(p PacketInfo) string {
 			if !p.HasRSSI {
@@ -520,6 +611,43 @@ func packetDetailMenu(read func() (PacketInfo, bool)) []*menuItem {
 }
 
 func (u *ui) networkOverviewItems(ctl *Controller) []*menuItem {
+	if ctl.InterfaceKind() == interfaceKindEthernet {
+		return []*menuItem{
+			{icon: staticIcon(iconEthernet), label: "Interface", value: func() string { return compactLCDValue(ctl.Interface(), 18) }},
+			{icon: staticIcon(iconBars), label: "Devices", value: func() string {
+				count, _, _ := ethernetOverviewSnapshot()
+				return strconv.Itoa(count)
+			}},
+			{icon: staticIcon(iconWifi), label: "Last source", value: func() string {
+				_, latest, ok := ethernetOverviewSnapshot()
+				if !ok {
+					return "waiting"
+				}
+				return compactLCDValue(packetEndpoint(latest.SourceIP, latest.SourceMAC), 18)
+			}},
+			{icon: staticIcon(iconWifi), label: "Last dest", value: func() string {
+				_, latest, ok := ethernetOverviewSnapshot()
+				if !ok {
+					return "waiting"
+				}
+				return compactLCDValue(packetEndpoint(latest.DestIP, latest.DestMAC), 18)
+			}},
+			{icon: staticIcon(iconFilter), label: "Last protocol", value: func() string {
+				_, latest, ok := ethernetOverviewSnapshot()
+				if !ok {
+					return "waiting"
+				}
+				return latest.Protocol
+			}},
+			{icon: staticIcon(iconBars), label: "Last length", value: func() string {
+				_, latest, ok := ethernetOverviewSnapshot()
+				if !ok {
+					return "n/a"
+				}
+				return fmt.Sprintf("%d B", latest.Length)
+			}},
+		}
+	}
 	return []*menuItem{
 		{icon: staticIcon(iconWifi), label: "Interface", value: func() string { return compactLCDValue(ctl.Interface(), 18) }},
 		{icon: staticIcon(iconRadio), label: "Channel", value: func() string {
@@ -549,23 +677,6 @@ func (u *ui) networkOverviewItems(ctl *Controller) []*menuItem {
 				return "n/a"
 			}
 			return fmt.Sprintf("%d dBm", best.RSSI)
-		}},
-		{icon: staticIcon(iconWifi), label: "Best BSSID", value: func() string {
-			_, best, ok := networkOverviewSnapshot()
-			if !ok {
-				return "n/a"
-			}
-			return compactLCDValue(best.BSSID, 18)
-		}},
-		{icon: staticIcon(iconBars), label: "Packets", value: func() string { return formatCount(packetCount("ALL")) }},
-		{icon: staticIcon(iconFolder), label: "Capture", value: func() string {
-			if ctl.Running() {
-				return "REC"
-			}
-			if ctl.CaptureFileOpen() {
-				return "PAUSE"
-			}
-			return "SAVED"
 		}},
 	}
 }
@@ -642,14 +753,20 @@ func pcapDisplayTime(path string) string {
 		return ""
 	}
 	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	if len(name) < len("20060102_150405") {
-		return ""
+
+	// New captures use YYMMDD_HHMM. Keep supporting older full-second names
+	// so existing PCAPNG files continue to show their start time in the UI.
+	if len(name) >= len("060102_1504") {
+		if started, err := time.ParseInLocation("060102_1504", name[:11], time.Local); err == nil {
+			return started.Format("15:04")
+		}
 	}
-	started, err := time.ParseInLocation("20060102_150405", name[:15], time.Local)
-	if err != nil {
-		return ""
+	if len(name) >= len("20060102_150405") {
+		if started, err := time.ParseInLocation("20060102_150405", name[:15], time.Local); err == nil {
+			return started.Format("15:04")
+		}
 	}
-	return started.Format("15:04")
+	return ""
 }
 
 func (u *ui) setNotice(message string) {
@@ -772,6 +889,9 @@ func (u *ui) selectedItem() (*menuItem, bool) {
 }
 
 func (u *ui) handle(b button) {
+	if b != btnKey3 {
+		u.key3RestartAt = time.Time{}
+	}
 	switch b {
 	case btnUp:
 		u.move(-1)
@@ -794,6 +914,10 @@ func (u *ui) handle(b button) {
 		u.act(actPress)
 	case btnKey1:
 		if !u.ctl.CaptureFileOpen() {
+			if u.ctl.InterfaceChanged() {
+				u.setNotice("RESTART REQUIRED")
+				return
+			}
 			_, err := u.ctl.StartNewFile()
 			if err != nil {
 				u.setNotice("START ERROR")
@@ -805,7 +929,25 @@ func (u *ui) handle(b button) {
 		} else {
 			u.ctl.ToggleRunning()
 		}
+	case btnKey3:
+		now := time.Now()
+		if !u.key3RestartAt.IsZero() && now.Sub(u.key3RestartAt) <= confirmWindow {
+			u.key3RestartAt = time.Time{}
+			u.requestServiceRestart()
+			return
+		}
+		u.key3RestartAt = now
+		u.setNotice("KEY3 AGAIN: RESTART")
 	}
+}
+
+func (u *ui) requestServiceRestart() {
+	if err := u.ctl.RequestServiceRestart(); err != nil {
+		u.setNotice("RESTART FAILED")
+		log.Printf("restart service: %v", err)
+		return
+	}
+	u.setNotice("RESTARTING...")
 }
 
 func (u *ui) act(a action) {
@@ -918,9 +1060,15 @@ func startLCD(ctl *Controller) error {
 		chip.Close()
 		return err
 	}
+	if err := panel.SetRotation(ctl.Rotation()); err != nil {
+		panel.Close()
+		chip.Close()
+		return err
+	}
+	ctl.SetOnRotationChange(panel.SetRotation)
 	events := make(chan button, 16)
 	stop := make(chan struct{})
-	if err := watchButtons(chip, events, stop); err != nil {
+	if err := watchButtons(chip, events, stop, func() int { return ctl.Rotation() }); err != nil {
 		panel.Close()
 		chip.Close()
 		return err

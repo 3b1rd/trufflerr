@@ -20,11 +20,10 @@
 // only sends the band of rows that changed (a 500 ms status refresh
 // touches ~24 rows instead of all 240).
 //
-// UNVERIFIED ON HARDWARE: written without a panel in front of me.
-// Init sequence and MADCTL follow Waveshare's own demo for this HAT.
-// If the picture is mirrored or rotated, change lcdMADCTL below
-// (0x70 default; try 0x00, 0x60, 0xC0, 0xA0). If colours look
-// inverted, drop the INVON command in init.
+// The panel stays at the Waveshare HAT's known-good native MADCTL mapping.
+// Appearance rotations are applied to the RGB565 framebuffer in software,
+// giving consistent 0/90/180/270-degree output and matching joystick input
+// transforms without relying on panel-revision-specific MADCTL combinations.
 package app
 
 import (
@@ -50,7 +49,8 @@ const (
 	gpioLCDRST = 27
 	gpioLCDBL  = 24
 
-	lcdMADCTL = 0x70
+	lcdMADCTL         = 0x10 // known-good native Waveshare HAT orientation
+	lcdNativeRotation = 270
 )
 
 // spidev ioctls: _IOW('k', 1|3|4, u8|u8|u32).
@@ -108,10 +108,12 @@ func (s *spiDev) Close() error { return unix.Close(s.fd) }
 // call flush().
 type lcd struct {
 	*canvas
-	spi  *spiDev
-	out  *gpioLines // DC, RST, BL in that order
-	vals [3]uint8
-	prev []byte // last frame sent, for diffing
+	spi      *spiDev
+	out      *gpioLines // DC, RST, BL in that order
+	vals     [3]uint8
+	prev     []byte // last rotated frame sent, for diffing
+	rotated  []byte // reusable software-rotated frame
+	rotation int    // logical orientation selected by the user
 }
 
 const (
@@ -125,7 +127,7 @@ func newLCD(chip *gpioChip) (*lcd, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w (enable SPI in raspi-config)", spiDevicePath, err)
 	}
-	l := &lcd{canvas: newCanvas(lcdW, lcdH), spi: spi}
+	l := &lcd{canvas: newCanvas(lcdW, lcdH), spi: spi, rotation: lcdNativeRotation}
 	l.vals = [3]uint8{0, 1, 1} // DC low, RST released, backlight on
 	l.out, err = chip.requestOutputs(
 		[]uint32{gpioLCDDC, gpioLCDRST, gpioLCDBL}, l.vals[:], "trufflerr-lcd")
@@ -143,6 +145,27 @@ func newLCD(chip *gpioChip) (*lcd, error) {
 func (l *lcd) setPin(pin int, v uint8) error {
 	l.vals[pin] = v
 	return l.out.set(l.vals[:])
+}
+
+// SetRotation applies a logical screen rotation in software. The HAT's
+// controller remains at the panel's known-good native mapping; this ensures
+// all four orientations use identical row/column addressing and partial
+// refresh behavior.
+func (l *lcd) SetRotation(degrees int) error {
+	degrees = normalizeRotation(degrees)
+	if l.rotation == degrees {
+		return nil
+	}
+	l.rotation = degrees
+	l.prev = nil
+	return l.flush()
+}
+
+// framebufferRotation returns the transform required to make the physical
+// display match the requested absolute orientation, compensating for the
+// HAT's native 270-degree scan mapping.
+func framebufferRotation(degrees int) int {
+	return (normalizeRotation(degrees) - lcdNativeRotation + 360) % 360
 }
 
 func (l *lcd) cmd(c byte, data ...byte) error {
@@ -206,14 +229,26 @@ func (l *lcd) init() error {
 	return l.cmd(0x29) // display on
 }
 
-// flush sends the rows that differ from the last frame.
+// flush sends the rows that differ from the last frame. Rotation is applied
+// before diffing so the transmitted frame and the previous-frame cache share
+// the same physical pixel layout.
 func (l *lcd) flush() error {
+	frame := l.pix
+	rotation := framebufferRotation(l.rotation)
+	if rotation != 0 {
+		if l.rotated == nil || len(l.rotated) != len(l.pix) {
+			l.rotated = make([]byte, len(l.pix))
+		}
+		rotateRGB565(l.pix, l.rotated, lcdW, lcdH, rotation)
+		frame = l.rotated
+	}
+
 	stride := lcdW * 2
 	y0, y1 := 0, lcdH-1
 	if l.prev != nil {
 		y0 = -1
 		for y := 0; y < lcdH; y++ {
-			if !bytes.Equal(l.pix[y*stride:(y+1)*stride], l.prev[y*stride:(y+1)*stride]) {
+			if !bytes.Equal(frame[y*stride:(y+1)*stride], l.prev[y*stride:(y+1)*stride]) {
 				if y0 < 0 {
 					y0 = y
 				}
@@ -236,13 +271,13 @@ func (l *lcd) flush() error {
 	if err := l.setPin(pinDC, 1); err != nil {
 		return err
 	}
-	if err := l.spi.write(l.pix[y0*stride : (y1+1)*stride]); err != nil {
+	if err := l.spi.write(frame[y0*stride : (y1+1)*stride]); err != nil {
 		return err
 	}
 	if l.prev == nil {
-		l.prev = make([]byte, len(l.pix))
+		l.prev = make([]byte, len(frame))
 	}
-	copy(l.prev[y0*stride:(y1+1)*stride], l.pix[y0*stride:(y1+1)*stride])
+	copy(l.prev[y0*stride:(y1+1)*stride], frame[y0*stride:(y1+1)*stride])
 	return nil
 }
 

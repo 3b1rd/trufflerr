@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,6 +30,10 @@ var errCaptureAlreadyOpen = errors.New("capture file is already open; save and s
 // openCaptureFile starts a new pcapng file. The caller must not enable
 // packet processing until this function has returned successfully.
 func openCaptureFile(path string) error {
+	return openCaptureFileWithLinkType(path, linkTypeIEEE80211Radiotap)
+}
+
+func openCaptureFileWithLinkType(path string, linkType uint16) error {
 	frameMu.Lock()
 	defer frameMu.Unlock()
 	if pcapWriter != nil {
@@ -42,7 +47,7 @@ func openCaptureFile(path string) error {
 			return fmt.Errorf("create capture directory: %w", err)
 		}
 	}
-	writer, err := NewPcapNGWriter(path)
+	writer, err := NewPcapNGWriterWithLinkType(path, linkType)
 	if err != nil {
 		return err
 	}
@@ -102,22 +107,60 @@ func flushCapture() error {
 	return pcapWriter.Flush()
 }
 
-// nextCapturePath returns a unique timestamped filename without the
-// application name in it. Directory sorting already separates files.
+// nextCapturePath returns a unique timestamped filename. The empty
+// interface argument keeps this helper useful for tests and explicit callers.
 func nextCapturePath() string {
-	stamp := time.Now().Format("20060102_150405")
-	candidate := filepath.Join(storage.PcapDir, stamp+".pcapng")
+	return nextCapturePathForInterface("")
+}
+
+// nextCapturePathForInterface includes a sanitized interface name so captures
+// from different network adapters are easy to distinguish in the file list.
+func nextCapturePathForInterface(iface string) string {
+	return nextCapturePathForInterfaceAt(iface, time.Now())
+}
+
+// nextCapturePathForInterfaceAt keeps filename generation deterministic for
+// tests while using the compact YYMMDD_HHMM format in production.
+func nextCapturePathForInterfaceAt(iface string, started time.Time) string {
+	base := started.Format("060102_1504")
+	if safeIface := sanitizeCaptureInterfaceName(iface); safeIface != "" {
+		base += "_" + safeIface
+	}
+	candidate := filepath.Join(storage.PcapDir, base+".pcapng")
 	for suffix := 1; ; suffix++ {
-		if _, err := os.Stat(candidate); err != nil {
+		if _, err := os.Stat(candidate); os.IsNotExist(err) {
+			return candidate
+		} else if err != nil {
 			return candidate
 		}
-		candidate = filepath.Join(storage.PcapDir, fmt.Sprintf("%s_%02d.pcapng", stamp, suffix))
+		candidate = filepath.Join(storage.PcapDir, fmt.Sprintf("%s_%02d.pcapng", base, suffix))
 	}
 }
 
+// sanitizeCaptureInterfaceName keeps interface names readable while ensuring
+// that they cannot introduce path separators or other unsafe filename chars.
+func sanitizeCaptureInterfaceName(iface string) string {
+	var b strings.Builder
+	lastSeparator := false
+	for _, r := range strings.TrimSpace(iface) {
+		valid := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-'
+		if valid {
+			b.WriteRune(r)
+			lastSeparator = false
+			continue
+		}
+		if b.Len() > 0 && !lastSeparator {
+			b.WriteByte('_')
+			lastSeparator = true
+		}
+	}
+	return strings.Trim(b.String(), "._-")
+}
+
 // takeInitialCapturePath consumes the optional CLI output path once.
-// Subsequent recordings always use unique timestamped paths.
-func takeInitialCapturePath() string {
+// Explicit -out paths are preserved; generated paths include the interface.
+func takeInitialCapturePath(iface string) string {
 	frameMu.Lock()
 	defer frameMu.Unlock()
 	if initialCaptureOutput != "" {
@@ -125,5 +168,5 @@ func takeInitialCapturePath() string {
 		initialCaptureOutput = ""
 		return path
 	}
-	return nextCapturePath()
+	return nextCapturePathForInterface(iface)
 }

@@ -125,6 +125,35 @@ func (c *canvas) textRight(xRight, y int, s string, col uint16) {
 	c.text(xRight-textWidth(s), y, s, col)
 }
 
+// rotateRGB565 rotates a square RGB565 framebuffer clockwise by 0, 90, 180,
+// or 270 degrees. src and dst must have equal, correctly sized buffers.
+func rotateRGB565(src, dst []byte, width, height, degrees int) {
+	if len(src) != width*height*2 || len(dst) != len(src) {
+		panic("rotateRGB565: invalid framebuffer size")
+	}
+	degrees = normalizeRotation(degrees)
+	if degrees == 0 {
+		copy(dst, src)
+		return
+	}
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			var dx, dy int
+			switch degrees {
+			case 90:
+				dx, dy = height-1-y, x
+			case 180:
+				dx, dy = width-1-x, height-1-y
+			case 270:
+				dx, dy = y, width-1-x
+			}
+			srcOffset := (y*width + x) * 2
+			dstOffset := (dy*width + dx) * 2
+			dst[dstOffset], dst[dstOffset+1] = src[srcOffset], src[srcOffset+1]
+		}
+	}
+}
+
 // icon is a 16x16 one-bit bitmap, one uint16 per row, bit 15 = left.
 type icon [iconSz]uint16
 

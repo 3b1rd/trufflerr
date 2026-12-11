@@ -174,6 +174,8 @@ func summarizeCapture(path string) (captureSummary, error) {
 		return summary, err
 	}
 	summary.Bytes = info.Size()
+	linkTypes := make(map[uint32]uint16)
+	nextInterfaceID := uint32(0)
 	for {
 		var header [8]byte
 		_, err := io.ReadFull(f, header[:])
@@ -195,10 +197,18 @@ func summarizeCapture(path string) (captureSummary, error) {
 		if binary.LittleEndian.Uint32(rest[len(rest)-4:]) != blockLen {
 			return summary, fmt.Errorf("pcapng block length trailer mismatch")
 		}
+		body := rest[:len(rest)-4]
+		if blockType == blockTypeIDB {
+			if len(body) < 8 {
+				return summary, fmt.Errorf("short interface description block")
+			}
+			linkTypes[nextInterfaceID] = binary.LittleEndian.Uint16(body[0:2])
+			nextInterfaceID++
+			continue
+		}
 		if blockType != blockTypeEPB {
 			continue
 		}
-		body := rest[:len(rest)-4]
 		if len(body) < 20 {
 			return summary, fmt.Errorf("short enhanced packet block")
 		}
@@ -207,13 +217,22 @@ func summarizeCapture(path string) (captureSummary, error) {
 			return summary, fmt.Errorf("invalid captured packet length %d", capLen)
 		}
 		frame := body[20 : 20+capLen]
+		interfaceID := binary.LittleEndian.Uint32(body[0:4])
+		linkType := linkTypes[interfaceID]
 		summary.Packets++
-		if len(frame) >= 8 && frame[0] == 0 {
-			rtLen := int(binary.LittleEndian.Uint16(frame[2:4]))
-			if rtLen >= 0 && rtLen <= len(frame) {
-				rssi, hasRSSI := int8(0), false
-				rssi, hasRSSI = extractRSSI(frame[:rtLen])
-				summary.Latest = decodePacketInfo(frame, rtLen, rssi, hasRSSI, 0)
+		switch linkType {
+		case linkTypeIEEE80211Radiotap:
+			if len(frame) >= 8 && frame[0] == 0 {
+				rtLen := int(binary.LittleEndian.Uint16(frame[2:4]))
+				if rtLen >= 8 && rtLen <= len(frame) {
+					rssi, hasRSSI := extractRSSI(frame[:rtLen])
+					summary.Latest = decodePacketInfo(frame, rtLen, rssi, hasRSSI, 0)
+					summary.HasLast = true
+				}
+			}
+		case linkTypeEthernet:
+			if len(frame) >= 14 {
+				summary.Latest = decodeEthernetPacketInfo(frame)
 				summary.HasLast = true
 			}
 		}

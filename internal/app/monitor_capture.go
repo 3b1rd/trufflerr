@@ -1,8 +1,9 @@
 // monitor_capture.go
 //
-// trufflerr — minimal passive 802.11 beacon sniff via a raw AF_PACKET
-// socket, plus background channel hopping. Build the command package
-// from the repository root (the implementation lives in internal/app):
+// Trufflerr captures either 802.11 monitor-mode frames (radiotap) or
+// ordinary Ethernet frames using a raw AF_PACKET socket. Wi-Fi mode can
+// channel-hop; Ethernet mode stays on the selected wired interface. Build
+// the command package from the repository root (implementation in internal/app):
 //
 //	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o build/trufflerr ./cmd/trufflerr
 //
@@ -29,15 +30,12 @@
 // a background goroutine to hop channels, so no further manual setup
 // is needed — just run it as root.
 //
-// This is still a skeleton, not a finished parser: tagged-parameter
-// parsing only covers SSID (tag 0), and the radiotap walk above only
-// resolves fields up through DBM Antenna Signal — it does not expose
-// channel/frequency, noise, or anything past bit 5. Data frames are
-// routed to parseDataFrame (eapol.go) for passive EAPOL/4-way-
-// handshake observation — see that file's header comment for scope
-// (parsing only, never deauth/injection). Captures are written under
-// ./pcapng/, with a by-vendor/ index and queryable SQLite history
-// provided by internal/storage. Capture
+// Wi-Fi beacon/data parsing remains intentionally conservative and
+// passive. Ethernet mode preserves full frames and adds best-effort
+// Ethernet II, VLAN, ARP, IPv4/IPv6, TCP/UDP, EAPOL, LLDP, PPPoE and
+// selected control-protocol classification. These decoders only annotate
+// the LCD; the PCAPNG file remains the complete raw capture. Ethernet
+// device/vendor sightings are indexed in SQLite and by-vendor/. Capture
 // itself defaults to the TPACKET_V3 mmap ring (ring.go) instead of
 // one Recvfrom per packet; pass -ring=0 to fall back to the old
 // per-packet path if the ring misbehaves — see ring.go's header
@@ -68,7 +66,8 @@ import (
 )
 
 var (
-	ifaceFlag    = flag.String("iface", "", "monitor interface (default: saved setting, LCD chooser, or unattended USB recommendation)")
+	ifaceFlag    = flag.String("iface", "", "capture interface (default: saved setting or LCD chooser)")
+	modeFlag     = flag.String("mode", "auto", "capture interface type: auto, wifi, or ethernet")
 	channelsFlag = flag.String("channels", "1,6,11", "comma-separated 2.4GHz channel list to hop across")
 	dwellFlag    = flag.Duration("dwell", 300*time.Millisecond, "time to stay on each channel before hopping")
 	outFlag      = flag.String("out", "", "initial pcapng output path (default: pcapng/<timestamp>.pcapng)")
@@ -96,6 +95,10 @@ func htons(i uint16) uint16 {
 }
 
 func Run() {
+	if err := waitForRestartParent(); err != nil {
+		log.Printf("restart handoff: %v", err)
+		os.Exit(1)
+	}
 	flag.Parse()
 	if *versionFlag {
 		fmt.Printf("trufflerr %s\n", releaseVersion)
@@ -105,11 +108,18 @@ func Run() {
 	settings, err := loadSettings(*configFlag)
 	if err != nil {
 		log.Printf("settings unavailable; using defaults: %v", err)
-		settings = &settingsStore{path: *configFlag}
+		settings = &settingsStore{path: *configFlag, data: AppSettings{SplashEnabled: true}}
 	}
-	// The startup radio selector is rendered before the main controller
-	// exists, so apply the persisted palette before showing that screen.
+	// Startup screens are rendered before the main controller exists.
+	// Apply persisted appearance settings before opening the LCD.
 	applyInitialTheme(settings.data.Theme)
+	skipSelectorOnce, consumeErr := settings.consumeInterfaceSelectorSkip()
+	if consumeErr != nil {
+		log.Printf("could not consume one-time interface selector skip; showing selector: %v", consumeErr)
+		skipSelectorOnce = false
+	} else if skipSelectorOnce {
+		log.Printf("one-time startup interface selector skip consumed")
+	}
 
 	provided := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { provided[f.Name] = true })
@@ -138,27 +148,65 @@ func Run() {
 		log.Fatalf("filter flags: %v", err)
 	}
 
-	ifaces, discErr := discoverWifiInterfaces()
+	ifaces, discErr := discoverCaptureInterfaces()
 	if discErr != nil {
-		log.Fatalf("auto-discovering wireless interfaces: %v", discErr)
+		log.Fatalf("auto-discovering capture interfaces: %v", discErr)
+	}
+	mode := strings.ToLower(strings.TrimSpace(*modeFlag))
+	if mode != "auto" && mode != interfaceKindWiFi && mode != interfaceKindEthernet {
+		log.Fatalf("invalid -mode %q (use auto, wifi, or ethernet)", *modeFlag)
+	}
+	if mode != "auto" {
+		filtered := make([]wifiInterface, 0, len(ifaces))
+		for _, candidate := range ifaces {
+			if candidate.Kind == mode {
+				filtered = append(filtered, candidate)
+			}
+		}
+		ifaces = filtered
+	}
+	if len(ifaces) == 0 {
+		log.Fatalf("no capture interfaces found for mode %q", mode)
 	}
 	iface := *ifaceFlag
-	if iface == "" {
-		iface, err = chooseInterfaceAtStartup(ifaces, settings.data.Interface, *lcdFlag)
+	if iface != "" {
+		if *lcdFlag && settings.data.SplashEnabled {
+			if err := showStartupSplashOnLCD(settings.data.Rotation); err != nil {
+				log.Printf("startup splash unavailable: %v", err)
+			}
+		}
+	} else if skipSelectorOnce {
+		iface = settings.data.Interface
+		if _, ok := findCaptureInterface(ifaces, iface); !ok {
+			iface = ifaces[startupDefaultInterfaceIndex(ifaces, "")].Name
+		}
+		log.Printf("interface selector skipped for this service restart; using %s", iface)
+		if *lcdFlag && settings.data.SplashEnabled {
+			if err := showStartupSplashOnLCD(settings.data.Rotation); err != nil {
+				log.Printf("startup splash unavailable: %v", err)
+			}
+		}
+	} else {
+		iface, err = chooseInterfaceAtStartup(ifaces, settings.data.Interface, *lcdFlag, settings.data.Rotation, settings.data.SplashEnabled)
 		if err != nil {
 			log.Fatalf("interface selection: %v", err)
 		}
 	}
-	if !containsInterface(ifaces, iface) {
-		log.Fatalf("wireless interface %q was not found; available: %s", iface, interfaceNames(ifaces))
+	selected, ok := findCaptureInterface(ifaces, iface)
+	if !ok {
+		log.Fatalf("capture interface %q was not found; available: %s", iface, interfaceNames(ifaces))
 	}
-	if err := settings.save(settingsFromFlags(settings.snapshot(), channels, int(dwellFlagValue(*dwellFlag)), filterCfg, iface)); err != nil {
+	if err := settings.save(settingsFromFlags(settings.snapshot(), channels, int(dwellFlagValue(*dwellFlag)), filterCfg, iface, selected.Kind)); err != nil {
 		log.Printf("saving settings: %v", err)
 	}
 
-	fmt.Printf("setting %s to monitor mode...\n", iface)
-	if err := setMonitorMode(iface); err != nil {
-		log.Fatalf("monitor mode setup for %s: %v", iface, err)
+	if selected.Kind == interfaceKindWiFi {
+		fmt.Printf("setting %s to monitor mode...\n", iface)
+		if err := setMonitorMode(iface); err != nil {
+			log.Fatalf("monitor mode setup for %s: %v", iface, err)
+		}
+	} else {
+		fmt.Printf("preparing Ethernet capture on %s...\n", iface)
 	}
 
 	if err := storage.EnsureStorageDirs(); err != nil {
@@ -168,6 +216,9 @@ func Run() {
 	ifi, err := net.InterfaceByName(iface)
 	if err != nil {
 		log.Fatalf("interface %s: %v", iface, err)
+	}
+	if selected.Kind == interfaceKindEthernet && ifi.Flags&net.FlagUp == 0 {
+		log.Printf("Ethernet interface %s is DOWN; bring it UP before starting capture", iface)
 	}
 
 	initialCaptureOutput = *outFlag
@@ -209,6 +260,9 @@ func Run() {
 	}()
 
 	ctl := newController(iface, channels, *dwellFlag, filterCfg)
+	ctl.SetInterfaceKind(selected.Kind)
+	ctl.SetRotation(settings.data.Rotation)
+	ctl.SetSplashEnabled(settings.data.SplashEnabled)
 	if settings.data.Theme != "" {
 		ctl.SetTheme(settings.data.Theme)
 	}
@@ -218,7 +272,15 @@ func Run() {
 			log.Printf("saving settings: %v", err)
 		}
 	})
-	go ctl.hopLoop()
+	ctl.SetOnInterfaceRestart(func() error {
+		return requestApplicationRestart(settings, true)
+	})
+	ctl.SetOnServiceRestart(func() error {
+		return requestApplicationRestart(settings, false)
+	})
+	if selected.Kind == interfaceKindWiFi {
+		go ctl.hopLoop()
+	}
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
@@ -240,8 +302,10 @@ func Run() {
 	defer unix.Close(fd)
 
 	isRT, rtErr := ifaceIsRadiotap(iface)
-	filterOK := rtErr == nil && isRT
-	if !filterOK {
+	filterOK := selected.Kind == interfaceKindWiFi && rtErr == nil && isRT
+	if selected.Kind == interfaceKindEthernet {
+		log.Printf("802.11 socket BPF filters are Wi-Fi-only; Ethernet capture is unfiltered")
+	} else if !filterOK {
 		log.Printf("BPF filter unavailable: %s is not a radiotap monitor interface (%v)", iface, rtErr)
 	} else if filterCfg.isNoop() {
 		fmt.Println("BPF filter: off")
@@ -259,8 +323,17 @@ func Run() {
 	if err := unix.Bind(fd, sll); err != nil {
 		log.Fatalf("bind to %s: %v", iface, err)
 	}
+	if selected.Kind == interfaceKindEthernet {
+		if err := enablePacketPromiscuous(fd, ifi.Index); err != nil {
+			log.Printf("could not enable socket-level promiscuous mode on %s: %v", iface, err)
+		}
+	}
 
-	fmt.Printf("listening on %s, hopping channels %v every %s...\n", iface, channels, *dwellFlag)
+	if selected.Kind == interfaceKindWiFi {
+		fmt.Printf("listening on %s, hopping channels %v every %s...\n", iface, channels, *dwellFlag)
+	} else {
+		fmt.Printf("listening on Ethernet interface %s (promiscuous socket membership requested)...\n", iface)
+	}
 
 	if *lcdFlag {
 		if err := startLCD(ctl); err != nil {
@@ -283,7 +356,11 @@ func Run() {
 				log.Printf("ring read: %v", err)
 				continue
 			}
-			handleFrame(frame)
+			if selected.Kind == interfaceKindEthernet {
+				handleEthernetFrame(frame)
+			} else {
+				handleFrame(frame)
+			}
 		}
 	}
 
@@ -295,7 +372,11 @@ func Run() {
 			log.Printf("recvfrom: %v", err)
 			continue
 		}
-		handleFrame(buf[:n])
+		if selected.Kind == interfaceKindEthernet {
+			handleEthernetFrame(buf[:n])
+		} else {
+			handleFrame(buf[:n])
+		}
 	}
 }
 
@@ -333,12 +414,20 @@ func formatChannelList(channels []int) string {
 func dwellFlagValue(d time.Duration) int { return int(d.Milliseconds()) }
 
 func containsInterface(ifaces []wifiInterface, name string) bool {
+	_, ok := findCaptureInterface(ifaces, name)
+	return ok
+}
+
+func findCaptureInterface(ifaces []wifiInterface, name string) (wifiInterface, bool) {
 	for _, iface := range ifaces {
 		if iface.Name == name {
-			return true
+			if iface.Kind == "" {
+				iface.Kind = interfaceKindWiFi // compatibility for old saved/test records
+			}
+			return iface, true
 		}
 	}
-	return false
+	return wifiInterface{}, false
 }
 
 func interfaceNames(ifaces []wifiInterface) string {
@@ -423,6 +512,53 @@ func handleFrame(frame []byte) {
 		parse80211(d, rssi)
 	case frameTypeData:
 		parseDataFrame(d, rssi)
+	}
+}
+
+// enablePacketPromiscuous requests PACKET_MR_PROMISC for this socket only.
+// Linux automatically drops this membership when the socket closes, so it
+// does not leave the interface's persistent flags modified.
+func enablePacketPromiscuous(fd, ifindex int) error {
+	mreq := unix.PacketMreq{Ifindex: int32(ifindex), Type: 1} // PACKET_MR_PROMISC
+	return unix.SetsockoptPacketMreq(fd, 263, 1, &mreq)       // SOL_PACKET, PACKET_ADD_MEMBERSHIP
+}
+
+// handleEthernetFrame records the complete Ethernet frame, then performs
+// best-effort L2/L3/L4 decoding for the LCD. Raw capture is never filtered by
+// the decoder; protocol filters affect only the analyzer view.
+func handleEthernetFrame(frame []byte) {
+	frameMu.RLock()
+	defer frameMu.RUnlock()
+	if !captureRunning.Load() || pcapWriter == nil {
+		return
+	}
+	if err := pcapWriter.WritePacket(time.Now(), frame); err != nil {
+		log.Printf("pcap write: %v", err)
+		return
+	}
+	atomic.AddUint64(&packetsWritten, 1)
+	info := observeCapturedEthernetFrame(frame)
+	if len(frame) >= 14 {
+		recordEthernetEndpoint(frame[6:12], info.SourceIP)
+		recordEthernetEndpoint(frame[0:6], info.DestIP)
+	}
+}
+
+func recordEthernetEndpoint(rawMAC []byte, ip string) {
+	if len(rawMAC) < 6 {
+		return
+	}
+	var mac [6]byte
+	copy(mac[:], rawMAC[:6])
+	if mac == [6]byte{} || mac[0]&0x01 != 0 {
+		return
+	}
+	vendor, _ := storage.LookupVendor(mac)
+	if vendor != "" {
+		vendorIndex.NoteVendorSighting(vendor)
+	}
+	if globalIndexDB != nil {
+		globalIndexDB.RecordDeviceSighting(mac, ip, vendor, capturePath)
 	}
 }
 

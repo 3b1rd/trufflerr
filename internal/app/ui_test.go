@@ -273,12 +273,23 @@ func TestFilesTabOwnsFileActionsAndAppearanceHasPaletteIcon(t *testing.T) {
 		}
 	}
 
-	// System is now reserved for shutdown actions only.
+	// System contains startup splash, restart, and shutdown actions.
 	u.handle(btnLeft)
 	u.handle(btnDown)
 	u.handle(btnPress)
-	if u.title != "System" || len(u.items) != 3 {
-		t.Fatalf("System page should contain Back, Exit and Power off; title=%q items=%d", u.title, len(u.items))
+	if u.title != "System" || len(u.items) != 5 {
+		t.Fatalf("System page should contain Back, Startup splash, Restart, Exit and Power off; title=%q items=%d", u.title, len(u.items))
+	}
+	if u.items[2].label != "Restart" {
+		t.Fatalf("System restart item = %q, want Restart", u.items[2].label)
+	}
+	if u.items[1].label != "Startup splash" || u.items[1].value() != "ON" {
+		t.Fatalf("System splash setting = %q/%q; want Startup splash/ON", u.items[1].label, u.items[1].value())
+	}
+	u.handle(btnDown)
+	u.handle(btnRight)
+	if u.items[u.sel].value() != "OFF" {
+		t.Fatal("RIGHT should disable the startup splash")
 	}
 }
 
@@ -347,6 +358,9 @@ func TestSaveAndStartNewCaptureFromUI(t *testing.T) {
 	if currentCapturePath() == oldPath {
 		t.Fatal("new capture must use a different file")
 	}
+	if got := filepath.Base(currentCapturePath()); !strings.Contains(got, "wlan1") {
+		t.Fatalf("new capture filename %q does not include active interface wlan1", got)
+	}
 }
 
 func TestConfirmItemNeedsTwoConsecutivePresses(t *testing.T) {
@@ -372,7 +386,9 @@ func TestPCAPDisplayTime(t *testing.T) {
 	for _, tc := range []struct {
 		path, want string
 	}{
-		{"pcapng/20261211_152712.pcapng", "15:27"},
+		{"pcapng/261211_2115_wlan0.pcapng", "21:15"},
+		{"pcapng/261211_2115_wlan0_01.pcapng", "21:15"},
+		{"pcapng/20261211_152712_wlan0.pcapng", "15:27"},
 		{"pcapng/20261211_152712_01.pcapng", "15:27"},
 		{"pcapng/custom-name.pcapng", ""},
 		{"", ""},
@@ -526,4 +542,84 @@ func TestAnalyzerProtocolFilterAndAppearanceColorMenu(t *testing.T) {
 		t.Fatalf("theme = %q, want Green", got)
 	}
 	applyTheme("Teal")
+}
+
+func TestInterfaceChangeRequiresDoublePressToRestart(t *testing.T) {
+	u, ctl := testUI(t)
+	ctl.SetRunning(false)
+	if _, _, err := ctl.SaveAndStop(); err != nil {
+		t.Fatal(err)
+	}
+	ctl.SetInterfaces([]wifiInterface{
+		{Name: "wlan1", Kind: interfaceKindWiFi},
+		{Name: "eth0", Kind: interfaceKindEthernet},
+	})
+	restarts := 0
+	ctl.SetOnInterfaceRestart(func() error {
+		restarts++
+		return nil
+	})
+
+	u.handle(btnDown) // Network folder
+	u.handle(btnPress)
+	u.handle(btnDown) // Interface
+	u.handle(btnRight)
+	if got := ctl.Interface(); got != "eth0" {
+		t.Fatalf("selected interface = %q, want eth0", got)
+	}
+	if restarts != 0 {
+		t.Fatal("changing the selection must not restart the service")
+	}
+	u.handle(btnPress)
+	if restarts != 0 {
+		t.Fatal("first center press must only arm the confirmation")
+	}
+	if got := u.items[u.sel].value(); got != "PRESS AGAIN" {
+		t.Fatalf("confirmation value = %q, want PRESS AGAIN", got)
+	}
+	u.handle(btnPress)
+	if restarts != 1 {
+		t.Fatalf("restart callback calls = %d, want 1 after second center press", restarts)
+	}
+}
+
+func TestSystemRestartAndKey3Shortcut(t *testing.T) {
+	u, ctl := testUI(t)
+	restarts := 0
+	ctl.SetOnServiceRestart(func() error {
+		restarts++
+		return nil
+	})
+
+	// KEY3 uses a guarded double press from any menu page.
+	u.handle(btnKey3)
+	if restarts != 0 || u.notice != "KEY3 AGAIN: RESTART" {
+		t.Fatalf("first KEY3 press should arm restart; calls=%d notice=%q", restarts, u.notice)
+	}
+	u.handle(btnKey3)
+	if restarts != 1 || u.notice != "RESTARTING..." {
+		t.Fatalf("second KEY3 press should request restart; calls=%d notice=%q", restarts, u.notice)
+	}
+
+	// System → Restart requires the normal double-confirm action.
+	for i := 0; i < 6; i++ {
+		u.handle(btnDown)
+	}
+	u.handle(btnPress)
+	if u.title != "System" {
+		t.Fatalf("opened page = %q, want System", u.title)
+	}
+	u.handle(btnDown) // Startup splash
+	u.handle(btnDown) // Restart
+	if u.items[u.sel].label != "Restart" {
+		t.Fatalf("selected System item = %q, want Restart", u.items[u.sel].label)
+	}
+	u.handle(btnPress)
+	if restarts != 1 {
+		t.Fatal("first confirmation must not restart")
+	}
+	u.handle(btnPress)
+	if restarts != 2 {
+		t.Fatalf("System restart calls = %d, want 2 total", restarts)
+	}
 }

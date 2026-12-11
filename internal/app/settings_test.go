@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -10,9 +11,13 @@ func TestSettingsRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "trufflerr.json")
 	store := &settingsStore{path: path}
 	want := AppSettings{
-		Interface: "wlan1",
-		Channels:  []int{1, 6, 11},
-		DwellMS:   350,
+		Interface:                 "wlan1",
+		InterfaceType:             interfaceKindWiFi,
+		Rotation:                  90,
+		SplashEnabled:             false,
+		SkipInterfaceSelectorOnce: true,
+		Channels:                  []int{1, 6, 11},
+		DwellMS:                   350,
 		Filter: FilterConfig{
 			DropAck: true, DropRTS: true, DropCTS: false,
 			DropBlockAck: true, DropNullData: false, MinDot11Len: 26,
@@ -33,6 +38,43 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLegacySettingsDefaultSplashEnabled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trufflerr.json")
+	if err := os.WriteFile(path, []byte(`{"interface":"wlan0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !store.snapshot().SplashEnabled {
+		t.Fatal("legacy settings without splash_enabled should keep the new splash enabled by default")
+	}
+}
+
+func TestConsumeInterfaceSelectorSkipOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trufflerr.json")
+	store := &settingsStore{path: path}
+	want := AppSettings{Interface: "eth0", InterfaceType: interfaceKindEthernet, SplashEnabled: true, SkipInterfaceSelectorOnce: true}
+	if err := store.save(want); err != nil {
+		t.Fatal(err)
+	}
+	consumed, err := store.consumeInterfaceSelectorSkip()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !consumed {
+		t.Fatal("one-time selector skip was not consumed")
+	}
+	if store.snapshot().SkipInterfaceSelectorOnce {
+		t.Fatal("one-time selector skip should be cleared after consumption")
+	}
+	consumed, err = store.consumeInterfaceSelectorSkip()
+	if err != nil || consumed {
+		t.Fatalf("second consume = %v, %v; want false, nil", consumed, err)
+	}
+}
+
 func TestRecommendedInterfaceIndex(t *testing.T) {
 	ifaces := []wifiInterface{
 		{Name: "wlan0", Driver: "brcmfmac"},
@@ -47,6 +89,29 @@ func TestRecommendedInterfaceIndex(t *testing.T) {
 	}
 	if got := recommendedInterfaceIndex(ifaces[:1], "missing"); got != 0 {
 		t.Fatalf("fallback index = %d, want 0", got)
+	}
+	mixed := []wifiInterface{
+		{Name: "eth0", Kind: interfaceKindEthernet},
+		{Name: "wlan0", Kind: interfaceKindWiFi},
+	}
+	if got := recommendedInterfaceIndex(mixed, "missing"); got != 1 {
+		t.Fatalf("mixed default index = %d, want Wi-Fi at 1", got)
+	}
+	if got := recommendedInterfaceIndex(mixed, "eth0"); got != 0 {
+		t.Fatalf("saved Ethernet preference index = %d, want 0", got)
+	}
+	if got := startupDefaultInterfaceIndex(mixed, "eth0"); got != 1 {
+		t.Fatalf("startup timeout should ignore saved Ethernet and prefer Wi-Fi, got index %d", got)
+	}
+	if got := startupDefaultInterfaceIndex(mixed, "wlan0"); got != 1 {
+		t.Fatalf("startup timeout should retain saved Wi-Fi, got index %d", got)
+	}
+	ethernetOnly := []wifiInterface{
+		{Name: "eth0", Kind: interfaceKindEthernet},
+		{Name: "usb0", Kind: interfaceKindEthernet, IsUSB: true},
+	}
+	if got := recommendedInterfaceIndex(ethernetOnly, "missing"); got != 1 {
+		t.Fatalf("Ethernet-only default index = %d, want USB Ethernet at 1", got)
 	}
 }
 
@@ -117,5 +182,125 @@ func TestApplyInitialThemeUsesSavedPaletteForStartup(t *testing.T) {
 	applyInitialTheme("not-a-theme")
 	if got, want := colTeal, palettes["Teal"].accent; got != want {
 		t.Fatalf("invalid saved theme accent = %#x, want default Teal %#x", got, want)
+	}
+}
+
+func TestControllerSplashSettingPersists(t *testing.T) {
+	ctl := newController("wlan0", []int{1, 6, 11}, 300000000, FilterConfig{})
+	if !ctl.SplashEnabled() {
+		t.Fatal("startup splash should be enabled by default")
+	}
+	var changes int
+	ctl.SetOnChange(func() { changes++ })
+	if !ctl.SetSplashEnabled(false) {
+		t.Fatal("expected splash setting to change")
+	}
+	if ctl.Settings().SplashEnabled {
+		t.Fatal("splash setting should be persisted as disabled")
+	}
+	if ctl.SetSplashEnabled(false) {
+		t.Fatal("setting an unchanged splash value should report no change")
+	}
+	if changes != 1 {
+		t.Fatalf("settings change notifications = %d, want 1", changes)
+	}
+}
+
+func TestControllerRotationCyclesAndPersists(t *testing.T) {
+	ctl := newController("wlan0", []int{1, 6, 11}, 300000000, FilterConfig{})
+	var changes int
+	ctl.SetOnChange(func() { changes++ })
+	if got := ctl.CycleRotation(1); got != 90 {
+		t.Fatalf("first rotation = %d, want 90", got)
+	}
+	if got := ctl.CycleRotation(1); got != 180 {
+		t.Fatalf("second rotation = %d, want 180", got)
+	}
+	if got := ctl.CycleRotation(-1); got != 90 {
+		t.Fatalf("reverse rotation = %d, want 90", got)
+	}
+	if got := ctl.Settings().Rotation; got != 90 {
+		t.Fatalf("saved rotation = %d, want 90", got)
+	}
+	if changes != 3 {
+		t.Fatalf("settings changes = %d, want 3", changes)
+	}
+	ctl.SetRotation(45)
+	if got := ctl.Rotation(); got != 0 {
+		t.Fatalf("invalid rotation normalized to %d, want 0", got)
+	}
+}
+
+func TestPendingInterfaceChangeBlocksNewCapture(t *testing.T) {
+	oldRunning := captureRunning.Load()
+	defer captureRunning.Store(oldRunning)
+	captureRunning.Store(false)
+	if captureFileOpen() {
+		t.Fatal("test requires a closed capture file")
+	}
+	ctl := newController("wlan0", []int{1, 6, 11}, 300000000, FilterConfig{})
+	ctl.SetInterfaces([]wifiInterface{
+		{Name: "wlan0", Kind: interfaceKindWiFi},
+		{Name: "eth0", Kind: interfaceKindEthernet},
+	})
+	if !ctl.CycleInterface(1) {
+		t.Fatal("expected interface selection to succeed")
+	}
+	if _, err := ctl.StartNewFile(); err == nil {
+		t.Fatal("new capture must be blocked until the interface change is applied by service restart")
+	}
+	if captureFileOpen() {
+		t.Fatal("capture file should remain closed")
+	}
+}
+
+func TestCycleInterfaceStoresInterfaceKind(t *testing.T) {
+	oldRunning := captureRunning.Load()
+	defer captureRunning.Store(oldRunning)
+	captureRunning.Store(false)
+	if captureFileOpen() {
+		t.Fatal("test requires a closed capture file")
+	}
+	ctl := newController("wlan0", []int{1, 6, 11}, 300000000, FilterConfig{})
+	ctl.SetInterfaces([]wifiInterface{
+		{Name: "wlan0", Kind: interfaceKindWiFi},
+		{Name: "eth0", Kind: interfaceKindEthernet},
+	})
+	if !ctl.CycleInterface(1) {
+		t.Fatal("expected cross-type interface selection")
+	}
+	settings := ctl.Settings()
+	if settings.Interface != "eth0" || settings.InterfaceType != interfaceKindEthernet {
+		t.Fatalf("selected interface settings = %#v, want eth0/ethernet", settings)
+	}
+	if ctl.InterfaceKind() != interfaceKindWiFi {
+		t.Fatalf("active interface kind changed before restart: %q", ctl.InterfaceKind())
+	}
+}
+
+func TestEthernetInterfaceDiscoveryFromSysfs(t *testing.T) {
+	root := t.TempDir()
+	for name, linkType := range map[string]string{"eth0": "1\n", "lo": "772\n", "can0": "280\n", "veth0": "1\n", "wlan0": "1\n"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name, "type"), []byte(linkType), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "wlan0", "phy80211"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := discoverEthernetInterfacesAt(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Name != "eth0" || got[1].Name != "veth0" {
+		t.Fatalf("discovered Ethernet interfaces = %#v, want eth0 and veth0", got)
+	}
+	for _, iface := range got {
+		if iface.Kind != interfaceKindEthernet {
+			t.Errorf("interface %s kind = %q, want ethernet", iface.Name, iface.Kind)
+		}
 	}
 }
