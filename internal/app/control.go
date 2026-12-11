@@ -1,0 +1,361 @@
+// control.go
+//
+// Controller is the runtime knob panel shared by the capture loop,
+// the channel hopper and the LCD UI: pause/resume, channel set, dwell
+// time and the kernel BPF filter. The CLI flags only provide initial
+// values; after start-up everything is changed through here, so the
+// UI never touches package globals directly.
+//
+// Pause is enforced twice: the kernel filter is swapped for a
+// drop-everything program (so a paused Pi Zero does no work per
+// frame), and handleFrame also checks captureRunning for frames
+// already sitting in the ring.
+package app
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// captureRunning gates handleFrame. powerOffAfterExit tells the
+// shutdown handler to run `systemctl poweroff` once files are flushed.
+var (
+	captureRunning    atomic.Bool
+	powerOffAfterExit atomic.Bool
+)
+
+const (
+	dwellMin  = 100 * time.Millisecond
+	dwellMax  = 2000 * time.Millisecond
+	dwellStep = 50 * time.Millisecond
+
+	minLenMax  = 64
+	minLenStep = 2
+)
+
+// chanPreset is a selectable channel set: several channels = hop,
+// exactly one = locked on that channel.
+type chanPreset struct {
+	label    string
+	channels []int
+}
+
+func formatChannels(chs []int) string {
+	if len(chs) == 1 {
+		return "lock " + strconv.Itoa(chs[0])
+	}
+	consecutive := len(chs) >= 3
+	for i := 1; i < len(chs); i++ {
+		if chs[i] != chs[i-1]+1 {
+			consecutive = false
+		}
+	}
+	if consecutive {
+		return fmt.Sprintf("hop %d-%d", chs[0], chs[len(chs)-1])
+	}
+	parts := make([]string, len(chs))
+	for i, c := range chs {
+		parts[i] = strconv.Itoa(c)
+	}
+	return "hop " + strings.Join(parts, ",")
+}
+
+func equalInts(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func seqChannels(from, to int) []int {
+	out := make([]int, 0, to-from+1)
+	for c := from; c <= to; c++ {
+		out = append(out, c)
+	}
+	return out
+}
+
+// buildChannelPresets puts the CLI-provided set first, then the usual
+// 2.4 GHz hop sets, then every single channel as a lock.
+func buildChannelPresets(initial []int) []chanPreset {
+	var sets [][]int
+	add := func(s []int) {
+		for _, have := range sets {
+			if equalInts(have, s) {
+				return
+			}
+		}
+		sets = append(sets, s)
+	}
+	add(append([]int(nil), initial...))
+	add([]int{1, 6, 11})
+	add(seqChannels(1, 11))
+	add(seqChannels(1, 13))
+	for c := 1; c <= 13; c++ {
+		add([]int{c})
+	}
+	presets := make([]chanPreset, len(sets))
+	for i, s := range sets {
+		presets[i] = chanPreset{label: formatChannels(s), channels: s}
+	}
+	return presets
+}
+
+// Controller holds the live capture settings.
+type Controller struct {
+	mu       sync.Mutex
+	fd       int // capture socket, -1 until attachSocket
+	filterOK bool
+	filter   FilterConfig
+	dwell    time.Duration
+	presets  []chanPreset
+	preset   int
+	iface    string
+	onChange func()
+}
+
+func newController(iface string, channels []int, dwell time.Duration, filter FilterConfig) *Controller {
+	captureRunning.Store(false)
+	return &Controller{
+		fd:      -1,
+		filter:  filter,
+		dwell:   dwell,
+		presets: buildChannelPresets(channels),
+		iface:   iface,
+	}
+}
+
+// attachSocket is called once the capture socket exists. filterOK is
+// false when the interface is not radiotap (the BPF offsets would be
+// wrong), in which case filter settings are shown but not applied.
+func (c *Controller) attachSocket(fd int, filterOK bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fd = fd
+	c.filterOK = filterOK
+	c.applyLocked()
+}
+
+// applyLocked pushes the current run/filter state to the kernel.
+func (c *Controller) applyLocked() {
+	if c.fd < 0 {
+		return
+	}
+	var err error
+	switch {
+	case !captureRunning.Load():
+		err = attachDropAll(c.fd)
+	case c.filterOK:
+		err = attachFilter(c.fd, c.filter)
+	default:
+		err = detachFilter(c.fd)
+	}
+	if err != nil {
+		log.Printf("applying socket filter: %v", err)
+	}
+}
+
+func (c *Controller) Running() bool { return captureRunning.Load() }
+
+func (c *Controller) SetRunning(on bool) {
+	if on && !captureFileOpen() {
+		return // a closed file must be explicitly replaced before capture resumes
+	}
+	c.mu.Lock()
+	captureRunning.Store(on)
+	c.applyLocked()
+	c.mu.Unlock()
+}
+
+func (c *Controller) ToggleRunning() { c.SetRunning(!c.Running()) }
+
+func (c *Controller) FilterAvailable() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.filterOK
+}
+
+func (c *Controller) Filter() FilterConfig {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.filter
+}
+
+// UpdateFilter edits the filter config and re-applies it live.
+func (c *Controller) UpdateFilter(edit func(*FilterConfig)) {
+	c.mu.Lock()
+	edit(&c.filter)
+	c.applyLocked()
+	c.mu.Unlock()
+	c.notifyChange()
+}
+
+func (c *Controller) Dwell() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.dwell
+}
+
+// AdjustDwell moves the dwell time by steps of dwellStep, clamped.
+func (c *Controller) AdjustDwell(steps int) {
+	c.mu.Lock()
+	d := c.dwell + time.Duration(steps)*dwellStep
+	if d < dwellMin {
+		d = dwellMin
+	}
+	if d > dwellMax {
+		d = dwellMax
+	}
+	c.dwell = d
+	c.mu.Unlock()
+	c.notifyChange()
+}
+
+func (c *Controller) ChannelLabel() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.presets[c.preset].label
+}
+
+// CycleChannels steps through the channel presets, wrapping around.
+func (c *Controller) CycleChannels(dir int) {
+	c.mu.Lock()
+	n := len(c.presets)
+	c.preset = ((c.preset+dir)%n + n) % n
+	c.mu.Unlock()
+	c.notifyChange()
+}
+
+func (c *Controller) snapshot() (chs []int, dwell time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.presets[c.preset].channels, c.dwell
+}
+
+// Packets is the number of frames written to the pcapng so far.
+func (c *Controller) Packets() uint64 { return atomic.LoadUint64(&packetsWritten) }
+
+func (c *Controller) Interface() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.iface
+}
+
+func (c *Controller) CaptureFileOpen() bool   { return captureFileOpen() }
+func (c *Controller) CaptureFileName() string { return currentCaptureName() }
+
+// SaveAndStop disables the socket filter first, waits for all in-flight
+// frames, flushes indexes and closes the current pcapng file.
+func (c *Controller) SaveAndStop() (string, uint64, error) {
+	c.SetRunning(false)
+	return closeCaptureFile()
+}
+
+// StartNewFile opens a fresh timestamped file before enabling reception.
+func (c *Controller) StartNewFile() (string, error) {
+	if captureFileOpen() {
+		return "", errCaptureAlreadyOpen
+	}
+	path := takeInitialCapturePath()
+	if err := openCaptureFile(path); err != nil {
+		return "", err
+	}
+	c.SetRunning(true)
+	return path, nil
+}
+
+func (c *Controller) SetOnChange(fn func()) {
+	c.mu.Lock()
+	c.onChange = fn
+	c.mu.Unlock()
+}
+
+func (c *Controller) notifyChange() {
+	c.mu.Lock()
+	fn := c.onChange
+	c.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (c *Controller) Settings() AppSettings {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return AppSettings{
+		Interface: c.iface,
+		Channels:  append([]int(nil), c.presets[c.preset].channels...),
+		DwellMS:   int(c.dwell.Milliseconds()),
+		Filter:    c.filter,
+	}
+}
+
+// Channel is the channel the hopper last switched to (0 = none yet).
+func (c *Controller) Channel() int { return int(atomic.LoadInt32(&currentChannel)) }
+
+// RequestExit asks the normal shutdown path (the SIGTERM handler in
+// main) to flush everything and exit, optionally powering off after.
+func (c *Controller) RequestExit(powerOff bool) {
+	powerOffAfterExit.Store(powerOff)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		log.Printf("exit request: %v", err)
+	}
+}
+
+// hopLoop switches channels for the lifetime of the process. It reads
+// the channel set and dwell time fresh every iteration, so UI changes
+// take effect on the next hop. A single-channel set is "locked": the
+// channel is set once and then left alone. While paused, no hopping.
+func (c *Controller) hopLoop() {
+	idx := 0
+	for {
+		if !captureRunning.Load() {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		chs, dwell := c.snapshot()
+		if len(chs) == 0 {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		ch := chs[idx%len(chs)]
+		idx++
+		if len(chs) == 1 && c.Channel() == ch {
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+		cmd := exec.Command("iw", "dev", c.iface, "set", "channel", strconv.Itoa(ch))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			log.Printf("channel hop to %d failed: %v (%s)", ch, err, out)
+		} else {
+			atomic.StoreInt32(&currentChannel, int32(ch))
+		}
+		time.Sleep(dwell)
+	}
+}
+
+// attachDropAll installs a program that rejects every frame; used
+// while paused so the kernel does the discarding.
+func attachDropAll(fd int) error {
+	prog := []unix.SockFilter{{Code: bpfRET | bpfK, K: 0}}
+	fprog := unix.SockFprog{Len: uint16(len(prog)), Filter: &prog[0]}
+	if err := unix.SetsockoptSockFprog(fd, unix.SOL_SOCKET, unix.SO_ATTACH_FILTER, &fprog); err != nil {
+		return fmt.Errorf("SO_ATTACH_FILTER (drop all): %w", err)
+	}
+	return nil
+}
