@@ -102,14 +102,11 @@ func LookupVendor(mac [6]byte) (vendor string, ok bool) {
 	return v, found
 }
 
-// SanitizeVendorDirName turns a vendor string from the table into
-// something safe to use as a filesystem directory component: letters
-// (any case), digits, and underscores only, consecutive separators
-// collapsed to one underscore, no leading/trailing underscore. This
-// is the groundwork for the per-vendor pcap folders from the
-// original idea; nothing calls it yet since the storage layer that
-// would use it hasn't been built.
-func SanitizeVendorDirName(vendor string) string {
+// SanitizeVendorFileName turns a vendor string from the table into
+// a safe filename component: letters (any case), digits, and underscores
+// only, with consecutive separators collapsed to one underscore and no
+// leading or trailing underscore. The storage layer appends the .conf suffix.
+func SanitizeVendorFileName(vendor string) string {
 	var b strings.Builder
 	lastWasSep := true // true so we never start with a separator
 	for _, r := range vendor {

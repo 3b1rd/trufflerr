@@ -118,25 +118,30 @@ func buildChannelPresets(initial []int) []chanPreset {
 
 // Controller holds the live capture settings.
 type Controller struct {
-	mu       sync.Mutex
-	fd       int // capture socket, -1 until attachSocket
-	filterOK bool
-	filter   FilterConfig
-	dwell    time.Duration
-	presets  []chanPreset
-	preset   int
-	iface    string
-	onChange func()
+	mu            sync.Mutex
+	fd            int // capture socket, -1 until attachSocket
+	filterOK      bool
+	filter        FilterConfig
+	dwell         time.Duration
+	presets       []chanPreset
+	preset        int
+	iface         string // active interface; socket and hopper remain bound to this
+	selectedIface string // persisted selection for the next process start
+	interfaces    []string
+	theme         string
+	onChange      func()
 }
 
 func newController(iface string, channels []int, dwell time.Duration, filter FilterConfig) *Controller {
 	captureRunning.Store(false)
 	return &Controller{
-		fd:      -1,
-		filter:  filter,
-		dwell:   dwell,
-		presets: buildChannelPresets(channels),
-		iface:   iface,
+		fd:            -1,
+		filter:        filter,
+		dwell:         dwell,
+		presets:       buildChannelPresets(channels),
+		iface:         iface,
+		selectedIface: iface,
+		theme:         "Teal",
 	}
 }
 
@@ -253,7 +258,46 @@ func (c *Controller) Packets() uint64 { return atomic.LoadUint64(&packetsWritten
 func (c *Controller) Interface() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.iface
+	return c.selectedIface
+}
+
+// SetInterfaces records the interfaces discovered during startup for the
+// LCD selector. The socket remains bound to the startup interface, so a
+// selection is persisted for the next launch rather than hot-swapped.
+func (c *Controller) SetInterfaces(ifaces []wifiInterface) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.interfaces = c.interfaces[:0]
+	for _, iface := range ifaces {
+		c.interfaces = append(c.interfaces, iface.Name)
+	}
+}
+
+// CycleInterface changes the saved startup interface. A closed capture file
+// is required: pausing alone is not sufficient because the file may still
+// be open and accepting frames when capture resumes.
+func (c *Controller) CycleInterface(dir int) bool {
+	if dir == 0 || captureRunning.Load() || captureFileOpen() {
+		return false
+	}
+	c.mu.Lock()
+	if len(c.interfaces) < 2 {
+		c.mu.Unlock()
+		return false
+	}
+	idx := 0
+	for i, name := range c.interfaces {
+		if name == c.selectedIface {
+			idx = i
+			break
+		}
+	}
+	n := len(c.interfaces)
+	idx = ((idx+dir)%n + n) % n
+	c.selectedIface = c.interfaces[idx]
+	c.mu.Unlock()
+	c.notifyChange()
+	return true
 }
 
 func (c *Controller) CaptureFileOpen() bool   { return captureFileOpen() }
@@ -275,6 +319,8 @@ func (c *Controller) StartNewFile() (string, error) {
 	if err := openCaptureFile(path); err != nil {
 		return "", err
 	}
+	resetPacketLedger()
+	resetNetworkOverview()
 	c.SetRunning(true)
 	return path, nil
 }
@@ -294,14 +340,61 @@ func (c *Controller) notifyChange() {
 	}
 }
 
+func (c *Controller) Theme() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.theme == "" {
+		return "Teal"
+	}
+	return c.theme
+}
+
+// SetTheme changes only the LCD palette. It does not alter capture state.
+func (c *Controller) SetTheme(name string) bool {
+	if !validTheme(name) {
+		return false
+	}
+	c.mu.Lock()
+	changed := c.theme != name
+	c.theme = name
+	c.mu.Unlock()
+	applyTheme(name)
+	if changed {
+		c.notifyChange()
+	}
+	return true
+}
+
+func (c *Controller) CycleTheme(dir int) string {
+	if dir == 0 {
+		return c.Theme()
+	}
+	c.mu.Lock()
+	idx := 0
+	for i, name := range themeNames {
+		if name == c.theme {
+			idx = i
+			break
+		}
+	}
+	idx = ((idx+dir)%len(themeNames) + len(themeNames)) % len(themeNames)
+	c.theme = themeNames[idx]
+	name := c.theme
+	c.mu.Unlock()
+	applyTheme(name)
+	c.notifyChange()
+	return name
+}
+
 func (c *Controller) Settings() AppSettings {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return AppSettings{
-		Interface: c.iface,
+		Interface: c.selectedIface,
 		Channels:  append([]int(nil), c.presets[c.preset].channels...),
 		DwellMS:   int(c.dwell.Milliseconds()),
 		Filter:    c.filter,
+		Theme:     c.theme,
 	}
 }
 

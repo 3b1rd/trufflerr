@@ -107,6 +107,10 @@ func Run() {
 		log.Printf("settings unavailable; using defaults: %v", err)
 		settings = &settingsStore{path: *configFlag}
 	}
+	// The startup radio selector is rendered before the main controller
+	// exists, so apply the persisted palette before showing that screen.
+	applyInitialTheme(settings.data.Theme)
+
 	provided := map[string]bool{}
 	flag.Visit(func(f *flag.Flag) { provided[f.Name] = true })
 	if !provided["channels"] && len(settings.data.Channels) > 0 {
@@ -205,6 +209,10 @@ func Run() {
 	}()
 
 	ctl := newController(iface, channels, *dwellFlag, filterCfg)
+	if settings.data.Theme != "" {
+		ctl.SetTheme(settings.data.Theme)
+	}
+	ctl.SetInterfaces(ifaces)
 	ctl.SetOnChange(func() {
 		if err := settings.save(ctl.Settings()); err != nil {
 			log.Printf("saving settings: %v", err)
@@ -381,10 +389,12 @@ func handleFrame(frame []byte) {
 	if !captureRunning.Load() || pcapWriter == nil {
 		return // paused or file saved: drop frames still queued in the ring
 	}
+	recorded := false
 	if err := pcapWriter.WritePacket(time.Now(), frame); err != nil {
 		log.Printf("pcap write: %v", err)
 	} else {
 		atomic.AddUint64(&packetsWritten, 1)
+		recorded = true
 	}
 
 	if len(frame) < 8 {
@@ -398,7 +408,10 @@ func handleFrame(frame []byte) {
 		return
 	}
 
-	rssi, _ := extractRSSI(frame[:rtLen])
+	rssi, hasRSSI := extractRSSI(frame[:rtLen])
+	if recorded {
+		observeCapturedFrame(frame, rtLen, rssi, hasRSSI, int(atomic.LoadInt32(&currentChannel)))
+	}
 	d := frame[rtLen:]
 	if len(d) < 2 {
 		return
@@ -509,6 +522,7 @@ func parse80211(d []byte, rssi int8) {
 	} else {
 		vendor = "-"
 	}
+	observeNetwork(bssidArr, ssid, vendor, ch, rssi)
 	globalIndexDB.RecordNetworkSighting(bssidArr, ssid, vendor, ch, rssi, capturePath)
 
 	fmt.Printf("ch=%-3d BSSID=%02x:%02x:%02x:%02x:%02x:%02x vendor=%-24q SSID=%-20q RSSI=%d subtype=%#x\n",

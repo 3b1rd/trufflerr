@@ -9,7 +9,7 @@
   <img alt="Language" src="https://img.shields.io/badge/language-Go-00ADD8?logo=go&logoColor=white">
   <img alt="Architecture" src="https://img.shields.io/badge/target-ARMv6%20%7C%20ARMv7%20%7C%20ARM64-success">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Release" src="https://img.shields.io/badge/release-0.0.0.1-orange">
+  <img alt="Release" src="https://img.shields.io/badge/release-0.0.0.2%20HOT--FIX-orange">
 </p>
 
 Trufflerr turns a small Linux device and a supported Wi-Fi adapter into a self-contained, passively operated 802.11 capture appliance. It configures a wireless interface for monitor mode, captures frames into **PCAPNG**, and provides a compact LCD interface for capture control, radio settings, filters, and storage status.
@@ -27,8 +27,11 @@ The project is designed for small systems such as the **Raspberry Pi Zero (ARMv6
 - **Safe file lifecycle** — pause and resume, flush and close the current PCAPNG, then start a separate file without overwriting earlier recordings.
 - **Monitor-mode setup** — discover wireless interfaces and configure the selected adapter using `ip` and `iw`.
 - **Channel hopping** — configure a channel set and dwell time, or lock the radio to a single channel.
-- **Kernel-side filtering** — optional socket BPF filters reduce unwanted frames before they reach the userspace packet loop.
-- **PCAPNG output** — timestamped, uniquely named files are stored under `pcapng/`.
+- **Kernel-side filtering** — optional socket BPF filters reduce unwanted 802.11 frame classes before they reach the userspace packet loop.
+- **Live analyzer** — protocol counters and a latest-packet inspector for supported cleartext TCP, UDP, DNS, HTTP, and ICMP traffic.
+- **Network overview** — live count of observed access points and the strongest beacon/probe-response signal.
+- **Color themes** — Teal, Green, Amber, and Blue LCD palettes; the saved palette is applied on the startup radio selector as well as the main menu.
+- **PCAPNG output** — timestamped, uniquely named files are stored under `pcapng/`; exports are copied to `pcapng/exports/`.
 - **Vendor indexing** — OUI lookups and per-vendor capture indexes help organize collected data.
 - **Local history** — SQLite stores observed network metadata.
 - **Unattended boot** — an optional systemd service starts the application and restores the saved radio preferences without automatically recording.
@@ -36,10 +39,11 @@ The project is designed for small systems such as the **Raspberry Pi Zero (ARMv6
 
 ## Release status
 
-**Version:** `0.0.0.1`  
+**Version:** `0.0.0.2`  
+**Release type:** `HOT-FIX`  
+**Release date:** `December 11, 2026`  
 **Author:** `3b1rd`
 
-This is an early release. Hardware combinations, Wi-Fi driver behavior, monitor-mode support, and LCD wiring vary. Validate the complete workflow on the target device before relying on it for important captures.
 
 ## Hardware and software
 
@@ -161,7 +165,7 @@ When the LCD HAT is enabled, Trufflerr displays a **Select Radio** screen. The p
 - **RIGHT / joystick press / KEY1** — confirm the highlighted interface.
 - If no input is received, the highlighted interface is automatically selected after the startup timeout.
 
-The selected interface is saved in `trufflerr.json`. On a headless boot, Trufflerr reuses the saved interface; if no preference exists, it selects a recommended USB adapter or the first available wireless interface.
+The selected interface is saved in `trufflerr.json`. The saved color theme is applied before the LCD selector is drawn, so the startup screen and the main menu share the same palette. On a headless boot, Trufflerr reuses the saved interface; if no preference exists, it selects a recommended USB adapter or the first available wireless interface.
 
 Passing `-iface` explicitly skips the selector.
 
@@ -184,10 +188,13 @@ The main screen is organized into application-like folders:
 
 | Folder | Contents |
 |---|---|
-| **Capture** | Start/pause/resume, Save & Stop, New File, packet count, current file start time |
+| **Capture** | Start/pause/resume, Save Capture, New File, packet count and current-file start time |
 | **Radio** | Selected interface, channel preset, channel dwell time |
-| **Filters** | Socket BPF filter settings |
-| **System** | Storage usage, exit, and power-off actions |
+| **Filters** | Socket BPF filter settings for 802.11 frame classes |
+| **Analyzer** | ALL/TCP/UDP/DNS/HTTP/ICMP view filter, matched count, filtered recent Packet List, Latest Packet details, Network Overview |
+| **Appearance** | LCD color palette only: Teal, Green, Amber, or Blue; shown with a dedicated palette icon |
+| **Files** | Mini file manager: Save As export, one PCAP files browser for opening capture summaries, clear current capture, storage usage and export directory |
+| **System** | Exit and power-off actions |
 
 Joystick and key behavior:
 
@@ -199,7 +206,9 @@ Joystick and key behavior:
 | Joystick press | Confirm/open selected item |
 | KEY1 | Start a new capture when idle; otherwise pause/resume capture |
 
-Destructive or file-closing actions require a second confirmation. Horizontal joystick movement does not auto-repeat, preventing an accidental repeated confirmation while the control is held.
+Destructive or file-closing actions require a second confirmation. The **Files** tab acts as a small file manager. `Save As` copies the last closed capture into `pcapng/exports/` with its timestamped name; no keyboard text entry is required. `PCAP files` is the single browser for captures in both `pcapng/` and `pcapng/exports/`: select any listed file to view its summary and last decodable frame. This inspection does not replay packets into a live session. `Clear Capture` deletes only the current saved capture, never the entire capture directory. `PCAP usage` includes files in both locations; the underlying capture directory is not exposed as a menu item. Horizontal joystick movement does not auto-repeat, preventing an accidental repeated confirmation while the control is held.
+
+The Analyzer's protocol filter is a display/inspection filter only: it never removes packets from the PCAPNG file. Protocol decoding is best-effort for unencrypted 802.11 data frames carrying supported LLC/SNAP IPv4/IPv6 payloads. Encrypted frames and unsupported IPv6 extension-header chains are not decrypted or fully decoded; their original bytes remain in the capture file for later inspection in Wireshark.
 
 ## Command-line options
 
@@ -234,10 +243,16 @@ By default, runtime data is stored relative to the process working directory. Th
 ```text
 /var/lib/trufflerr/
 ├── pcapng/                 # Timestamped PCAPNG capture files
-├── by-vendor/              # Per-vendor capture indexes
+├── by-vendor/              # Flat per-vendor .conf capture indexes
 ├── trufflerr.db            # SQLite network history
-└── trufflerr.json          # Saved interface and radio/filter settings
+└── trufflerr.json          # Saved interface, radio/filter, and color theme settings
 ```
+
+`by-vendor/` stores one flat `<Vendor>.conf` index file per vendor. These files
+list the PCAPNG filenames containing traffic for that vendor and the last
+recorded capture size; they do not contain duplicate packet data. Older
+`by-vendor/<Vendor>/index.txt` folders are migrated to the flat `.conf` layout
+when Trufflerr starts.
 
 Source tree:
 
@@ -247,7 +262,7 @@ internal/app/               # Capture runtime, radio setup, LCD UI, settings
 internal/storage/           # SQLite, OUI lookup, vendor indexes
   oui_data.tsv              # Embedded OUI vendor database
 tools/fetch_oui/            # OUI data update utility
- tools/genfont.py            # Bitmap font generator
+tools/genfont.py             # Bitmap font generator
 deploy/                     # systemd unit and install/uninstall scripts
 ```
 
@@ -274,6 +289,3 @@ Trufflerr is distributed under the **MIT License**. See [`LICENSE`](LICENSE) for
 
 Third-party Go modules retain their respective licenses; see their upstream project repositories for details.
 
----
-
-<p align="center"><sub>Built for small Linux systems. Operated from the edge.</sub></p>

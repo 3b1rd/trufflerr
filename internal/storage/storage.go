@@ -4,30 +4,15 @@
 //
 // LAYOUT
 //
-//	./pcapng/<timestamp>.pcapng   — the actual capture files,
-//	                                           one per capture session. This is the
-//	                                           only place real pcapng
-//	                                           data lives.
-//	./by-vendor/<Vendor>/index.txt          — one line per pcapng file
-//	                                           (in ./pcapng/) that has
-//	                                           at least one beacon or
-//	                                           handshake from that
-//	                                           vendor, as
-//	                                           "<filename>\t<size-bytes>".
+//	./pcapng/<timestamp>.pcapng   — the actual capture files, one per session.
+//	./by-vendor/<Vendor>.conf     — a flat text index of capture files that
+//	                                contain at least one beacon or handshake
+//	                                from that vendor. Each data line is
+//	                                "<filename>\t<size-bytes>".
 //
-// This is deliberately NOT "copy or symlink the pcap into every
-// matching vendor folder" — with one capture file typically holding
-// many vendors' traffic at once, that would mean the same multi-
-// hundred-MB file duplicated (or at best hardlinked, which doesn't
-// survive different filesystems/SD-card copy tools) across dozens of
-// folders. An index line costs a few bytes and points back at the
-// one real copy in pcapng/.
-//
-// The "size-bytes" column is the capture file's size *at the moment
-// the index was last written for that vendor*, not a live figure —
-// see updateVendorIndex's doc comment for when that happens. It's a
-// rough "how much is in here" signal for browsing by vendor, not an
-// exact accounting.
+// The vendor files are indexes, not copies of captures. A single PCAPNG can
+// contain traffic from many vendors, so storing its filename and size in each
+// vendor's .conf file avoids duplicating large capture files.
 package storage
 
 import (
@@ -46,9 +31,9 @@ const (
 	VendorRootDir = "by-vendor"
 )
 
-// EnsureStorageDirs creates the two top-level directories if they
-// don't already exist. Called once from main before anything opens
-// files.
+// EnsureStorageDirs creates the top-level storage directories and migrates
+// the old by-vendor/<Vendor>/index.txt layout to flat by-vendor/<Vendor>.conf
+// files. Migration is safe to repeat and leaves unknown files untouched.
 func EnsureStorageDirs() error {
 	if err := os.MkdirAll(PcapDir, 0o755); err != nil {
 		return fmt.Errorf("mkdir %s: %w", PcapDir, err)
@@ -56,16 +41,15 @@ func EnsureStorageDirs() error {
 	if err := os.MkdirAll(VendorRootDir, 0o755); err != nil {
 		return fmt.Errorf("mkdir %s: %w", VendorRootDir, err)
 	}
+	if err := migrateLegacyVendorIndexes(); err != nil {
+		return fmt.Errorf("migrate vendor indexes: %w", err)
+	}
 	return nil
 }
 
-// vendorIndexTracker remembers, for the current run, which vendors
-// have already had an index entry written for the current capture
-// file, so the hot path (one call per captured beacon/handshake)
-// only touches disk the first time a vendor is seen — not on every
-// single frame from an AP we already know about. touchedVendors is
-// then walked once more when the file is saved (see VendorIndex.Flush)
-// to write each entry's final file size.
+// vendorIndexTracker remembers, for the current run, which vendors have
+// already had an index entry written for the current capture file, so the
+// capture hot path only touches disk the first time a vendor is seen.
 type VendorIndex struct {
 	mu              sync.Mutex
 	touchedVendors  map[string]bool
@@ -84,11 +68,9 @@ func (t *VendorIndex) BeginCaptureFile(path string) {
 	t.touchedVendors = make(map[string]bool)
 }
 
-// NoteVendorSighting is called from the capture path (parse80211 for
-// beacons, recordHandshakeMsg for EAPOL) whenever a frame's BSSID
-// resolves to a known vendor. It writes the index entry immediately
-// the first time this vendor is seen in this run; after that it's a
-// no-op (map lookup only) until VendorIndex.Flush runs when the file is saved or the process exits.
+// NoteVendorSighting is called from the capture path whenever a frame's BSSID
+// resolves to a known vendor. It writes the entry immediately on first sight;
+// VendorIndex.Flush updates it with the final capture-file size on close.
 func (t *VendorIndex) NoteVendorSighting(vendor string) {
 	t.mu.Lock()
 	alreadySeen := t.touchedVendors[vendor]
@@ -100,15 +82,13 @@ func (t *VendorIndex) NoteVendorSighting(vendor string) {
 		return
 	}
 	if err := updateVendorIndex(vendor, pcapPath); err != nil {
-		// Non-fatal: the capture itself (the thing that actually
-		// matters) doesn't depend on this bookkeeping succeeding.
+		// Non-fatal: the capture itself does not depend on this bookkeeping.
 		fmt.Fprintf(os.Stderr, "vendor index update for %q failed: %v\n", vendor, err)
 	}
 }
 
-// Flush rewrites the index entry for every vendor seen in the current
-// file, picking up the final size. Call this after closing the pcapng
-// writer.
+// Flush rewrites the index entry for every vendor seen in the current file,
+// picking up the final size. Call this after closing the pcapng writer.
 func (t *VendorIndex) Flush() {
 	t.mu.Lock()
 	vendors := make([]string, 0, len(t.touchedVendors))
@@ -128,37 +108,80 @@ func (t *VendorIndex) Flush() {
 	}
 }
 
-// updateVendorIndex upserts one line in
-// by-vendor/<sanitized vendor>/index.txt for filepath.Base(pcapPath):
-// stats pcapPath for its current size, reads whatever index.txt
-// already has (so entries for *other* pcap files, from earlier runs,
-// are preserved), replaces or adds this file's line, and rewrites
-// the whole index sorted by filename for a stable diff/read order.
+// vendorConfigPath returns the flat .conf filename for a vendor. Vendor
+// names originate from the embedded OUI table, but are still sanitized before
+// being used as path components.
+func vendorConfigPath(vendor string) string {
+	name := SanitizeVendorFileName(vendor)
+	if name == "" {
+		name = "unknown"
+	}
+	return filepath.Join(VendorRootDir, name+".conf")
+}
+
+// updateVendorIndex upserts one line in by-vendor/<sanitized vendor>.conf for
+// filepath.Base(pcapPath), preserving references to other capture files.
 func updateVendorIndex(vendor, pcapPath string) error {
+	if err := os.MkdirAll(VendorRootDir, 0o755); err != nil {
+		return fmt.Errorf("mkdir %s: %w", VendorRootDir, err)
+	}
 	info, err := os.Stat(pcapPath)
 	if err != nil {
 		return fmt.Errorf("stat %s: %w", pcapPath, err)
 	}
-	size := info.Size()
-	name := filepath.Base(pcapPath)
 
-	dirName := SanitizeVendorDirName(vendor)
-	if dirName == "" {
-		dirName = "unknown"
-	}
-	dir := filepath.Join(VendorRootDir, dirName)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("mkdir %s: %w", dir, err)
-	}
-	indexPath := filepath.Join(dir, "index.txt")
-
-	entries, err := readIndexFile(indexPath)
+	configPath := vendorConfigPath(vendor)
+	entries, err := readIndexFile(configPath)
 	if err != nil {
 		return err
 	}
-	entries[name] = size
+	entries[filepath.Base(pcapPath)] = info.Size()
+	return writeIndexFile(configPath, entries)
+}
 
-	return writeIndexFile(indexPath, entries)
+// migrateLegacyVendorIndexes folds legacy by-vendor/<Vendor>/index.txt files
+// into by-vendor/<Vendor>.conf. Existing flat entries win on filename
+// conflicts because they may have been updated more recently.
+func migrateLegacyVendorIndexes() error {
+	items, err := os.ReadDir(VendorRootDir)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if !item.IsDir() {
+			continue
+		}
+
+		legacyDir := filepath.Join(VendorRootDir, item.Name())
+		legacyPath := filepath.Join(legacyDir, "index.txt")
+		legacyEntries, err := readIndexFile(legacyPath)
+		if err != nil {
+			return err
+		}
+		if len(legacyEntries) > 0 {
+			flatPath := filepath.Join(VendorRootDir, item.Name()+".conf")
+			flatEntries, err := readIndexFile(flatPath)
+			if err != nil {
+				return err
+			}
+			for filename, size := range legacyEntries {
+				if _, exists := flatEntries[filename]; !exists {
+					flatEntries[filename] = size
+				}
+			}
+			if err := writeIndexFile(flatPath, flatEntries); err != nil {
+				return err
+			}
+		}
+
+		// Only remove the known legacy index, then the directory if empty.
+		// Any unrelated files in the directory are deliberately preserved.
+		if err := os.Remove(legacyPath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove legacy index %s: %w", legacyPath, err)
+		}
+		_ = os.Remove(legacyDir)
+	}
+	return nil
 }
 
 func readIndexFile(path string) (map[string]int64, error) {
@@ -184,7 +207,7 @@ func readIndexFile(path string) (map[string]int64, error) {
 		}
 		size, err := strconv.ParseInt(strings.TrimSpace(cols[1]), 10, 64)
 		if err != nil {
-			continue // malformed line from a hand-edit or an older format; drop it rather than fail the whole read
+			continue // Skip malformed entries without losing the remaining index.
 		}
 		entries[cols[0]] = size
 	}
@@ -196,33 +219,75 @@ func readIndexFile(path string) (map[string]int64, error) {
 
 func writeIndexFile(path string, entries map[string]int64) error {
 	names := make([]string, 0, len(entries))
-	for n := range entries {
-		names = append(names, n)
+	for name := range entries {
+		names = append(names, name)
 	}
 	sort.Strings(names)
 
-	// Write to a temp file and rename over the original so a crash
-	// or power loss mid-write (very possible on an SD-card device
-	// that gets unplugged) can't leave index.txt half-written.
+	// Atomic replacement protects the config if power is lost mid-write.
 	tmp := path + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", tmp, err)
 	}
 	w := bufio.NewWriter(f)
-	fmt.Fprintf(w, "# pcap filename (in ../../%s/)\tsize in bytes, as of last update\n", PcapDir)
-	for _, n := range names {
-		fmt.Fprintf(w, "%s\t%d\n", n, entries[n])
+	fmt.Fprintf(w, "# PCAPNG filename in ./%s/\tsize in bytes at last update\n", PcapDir)
+	for _, name := range names {
+		fmt.Fprintf(w, "%s\t%d\n", name, entries[name])
 	}
 	if err := w.Flush(); err != nil {
-		f.Close()
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
 		return fmt.Errorf("rename %s -> %s: %w", tmp, path, err)
+	}
+	return nil
+}
+
+// RemoveCaptureFromVendorIndexes removes a deleted PCAPNG filename from every
+// flat vendor .conf file. Legacy per-vendor directories are migrated first.
+func RemoveCaptureFromVendorIndexes(pcapPath string) error {
+	if err := migrateLegacyVendorIndexes(); err != nil {
+		return err
+	}
+	items, err := os.ReadDir(VendorRootDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+
+	filename := filepath.Base(pcapPath)
+	for _, item := range items {
+		if item.IsDir() || !strings.EqualFold(filepath.Ext(item.Name()), ".conf") {
+			continue
+		}
+		configPath := filepath.Join(VendorRootDir, item.Name())
+		entries, err := readIndexFile(configPath)
+		if err != nil {
+			return err
+		}
+		if _, exists := entries[filename]; !exists {
+			continue
+		}
+		delete(entries, filename)
+		if len(entries) == 0 {
+			if err := os.Remove(configPath); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			continue
+		}
+		if err := writeIndexFile(configPath, entries); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -15,6 +15,7 @@ type AppSettings struct {
 	Channels  []int        `json:"channels,omitempty"`
 	DwellMS   int          `json:"dwell_ms,omitempty"`
 	Filter    FilterConfig `json:"filter"`
+	Theme     string       `json:"theme,omitempty"`
 }
 
 type settingsStore struct {

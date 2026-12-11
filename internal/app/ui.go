@@ -48,8 +48,9 @@ type menuItem struct {
 	do         func(a action)
 	hint       string
 	children   []*menuItem
-	adjustable bool   // LEFT/RIGHT edit this value instead of navigating back
-	cancel     func() // reset temporary confirmation state when focus changes
+	childrenFn func() []*menuItem // rebuild dynamic folders when they are opened
+	adjustable bool               // LEFT/RIGHT edit this value instead of navigating back
+	cancel     func()             // reset temporary confirmation state when focus changes
 }
 
 type menuPage struct {
@@ -71,6 +72,7 @@ type ui struct {
 	storageFileCount int
 	storageBytes     int64
 	storageStatsOK   bool
+	filterMode       string
 }
 
 func staticIcon(ic *icon) func() *icon { return func() *icon { return ic } }
@@ -89,12 +91,12 @@ func formatCount(n uint64) string {
 func folder(label string, ic *icon, children ...*menuItem) *menuItem {
 	return &menuItem{
 		icon: staticIcon(ic), label: label, value: func() string { return "OPEN" },
-		hint: "RIGHT/OK:open folder", children: children,
+		hint: "OK:open", children: children,
 	}
 }
 
 func newUI(ctl *Controller) *ui {
-	u := &ui{ctl: ctl, title: "HOME"}
+	u := &ui{ctl: ctl, title: "HOME", filterMode: "ALL"}
 	captureItems := []*menuItem{
 		{
 			icon: func() *icon {
@@ -129,9 +131,9 @@ func newUI(ctl *Controller) *ui {
 				u.invalidateStorageStats()
 				u.setNotice("RECORDING")
 			},
-			hint: "RIGHT/OK:start or pause/resume",
+			hint: "OK:start/pause",
 		},
-		u.confirmItem(iconExit, "Save & stop", func() {
+		u.confirmItem(iconExit, "Save Capture", func() {
 			_, n, err := ctl.SaveAndStop()
 			if err != nil {
 				u.setNotice("SAVE ERROR")
@@ -166,14 +168,34 @@ func newUI(ctl *Controller) *ui {
 				u.invalidateStorageStats()
 				u.setNotice("RECORDING")
 			},
-			hint: "RIGHT/OK:start new file",
+			hint: "OK:new file",
 		},
 		{icon: staticIcon(iconBars), label: "Packets", value: func() string { return formatCount(ctl.Packets()) }},
 		{icon: staticIcon(iconFolder), label: "File since", value: func() string { return pcapDisplayTime(currentCapturePath()) }},
 	}
 
 	radioItems := []*menuItem{
-		{icon: staticIcon(iconWifi), label: "Interface", value: ctl.Interface, hint: "selected at startup"},
+		{
+			icon: staticIcon(iconWifi), label: "Interface", value: ctl.Interface, adjustable: true,
+			do: func(a action) {
+				dir := 1
+				if a == actLeft {
+					dir = -1
+				} else if a != actRight {
+					return
+				}
+				if !ctl.CycleInterface(dir) {
+					if ctl.CaptureFileOpen() || ctl.Running() {
+						u.setNotice("SAVE & STOP FIRST")
+					} else {
+						u.setNotice("NO OTHER RADIO")
+					}
+					return
+				}
+				u.setNotice("SAVED - RESTART")
+			},
+			hint: "L/R:select",
+		},
 		{
 			icon: staticIcon(iconRadio), label: "Channels", value: ctl.ChannelLabel, adjustable: true,
 			do: func(a action) {
@@ -183,7 +205,7 @@ func newUI(ctl *Controller) *ui {
 					ctl.CycleChannels(+1)
 				}
 			},
-			hint: "LEFT/RIGHT:change",
+			hint: "L/R:change",
 		},
 		{
 			icon: staticIcon(iconClock), label: "Dwell", adjustable: true,
@@ -195,7 +217,7 @@ func newUI(ctl *Controller) *ui {
 					ctl.AdjustDwell(+1)
 				}
 			},
-			hint: "LEFT/RIGHT:change",
+			hint: "L/R:change",
 		},
 	}
 
@@ -235,18 +257,87 @@ func newUI(ctl *Controller) *ui {
 					c.MinDot11Len = n
 				})
 			},
-			hint: "LEFT/RIGHT:change",
+			hint: "L/R:change",
 		},
 	}
 
-	storageItems := []*menuItem{
-		{icon: staticIcon(iconFolder), label: "PCAP files", value: func() string {
-			count, _, ok := u.storageStats()
-			if !ok {
-				return "n/a"
+	protocolItem := &menuItem{
+		icon: staticIcon(iconFilter), label: "Protocol", adjustable: true,
+		value: func() string { return u.filterMode },
+		do: func(a action) {
+			dir := 1
+			if a == actLeft {
+				dir = -1
+			} else if a != actRight {
+				return
 			}
-			return strconv.Itoa(count)
-		}},
+			idx := 0
+			for i, mode := range protocolFilters {
+				if mode == u.filterMode {
+					idx = i
+					break
+				}
+			}
+			idx = ((idx+dir)%len(protocolFilters) + len(protocolFilters)) % len(protocolFilters)
+			u.filterMode = protocolFilters[idx]
+		},
+		hint: "L/R:filter",
+	}
+	analyzerItems := []*menuItem{
+		protocolItem,
+		{icon: staticIcon(iconBars), label: "Matched", value: func() string { return formatCount(packetCount(u.filterMode)) }},
+		u.packetListFolder(),
+		folder("Latest Packet", iconBars, u.packetDetailItems()...),
+		folder("Network Overview", iconWifi, u.networkOverviewItems(ctl)...),
+	}
+	appearanceItems := []*menuItem{
+		{
+			icon: staticIcon(iconPalette), label: "Color", adjustable: true,
+			value: ctl.Theme,
+			do: func(a action) {
+				if a == actLeft {
+					ctl.CycleTheme(-1)
+				} else if a == actRight {
+					ctl.CycleTheme(+1)
+				}
+			},
+			hint: "L/R:color",
+		},
+	}
+
+	// Files groups the mini file-manager actions and the former System > Storage
+	// information. Capture lifecycle controls (start, pause, save/stop, new file)
+	// remain in Capture; browsing, exporting and deleting saved files live here.
+	filesItems := []*menuItem{
+		u.confirmItem(iconFolder, "Save As", func() {
+			if ctl.Running() || ctl.CaptureFileOpen() {
+				u.setNotice("SAVE & STOP FIRST")
+				return
+			}
+			path, err := exportCurrentCapture()
+			if err != nil {
+				u.setNotice("EXPORT ERROR")
+				log.Printf("export capture: %v", err)
+				return
+			}
+			u.invalidateStorageStats()
+			u.setNotice("EXPORTED TO EXPORTS")
+			log.Printf("capture exported to %s", path)
+		}),
+		u.captureFilesFolder(),
+		u.confirmItem(iconExit, "Clear Capture", func() {
+			if ctl.Running() || ctl.CaptureFileOpen() {
+				u.setNotice("SAVE & STOP FIRST")
+				return
+			}
+			if err := clearCurrentCapture(); err != nil {
+				u.setNotice("CLEAR ERROR")
+				log.Printf("clear capture: %v", err)
+				return
+			}
+			u.invalidateStorageStats()
+			u.setNotice("CAPTURE DELETED")
+		}),
 		{icon: staticIcon(iconBars), label: "PCAP usage", value: func() string {
 			_, size, ok := u.storageStats()
 			if !ok {
@@ -254,10 +345,9 @@ func newUI(ctl *Controller) *ui {
 			}
 			return formatStorageBytes(size)
 		}},
-		{icon: staticIcon(iconFolder), label: "Directory", value: func() string { return storage.PcapDir }},
+		{icon: staticIcon(iconFolder), label: "Export", value: func() string { return filepath.Join(storage.PcapDir, "exports") }},
 	}
 	systemItems := []*menuItem{
-		folder("Storage", iconFolder, storageItems...),
 		u.confirmItem(iconExit, "Exit", func() { ctl.RequestExit(false) }),
 		u.confirmItem(iconPower, "Power off", func() { ctl.RequestExit(true) }),
 	}
@@ -266,9 +356,218 @@ func newUI(ctl *Controller) *ui {
 		folder("Capture", iconFolder, captureItems...),
 		folder("Radio", iconRadio, radioItems...),
 		folder("Filters", iconFilter, filterItems...),
+		folder("Analyzer", iconBars, analyzerItems...),
+		folder("Appearance", iconPalette, appearanceItems...),
+		folder("Files", iconFolder, filesItems...),
 		folder("System", iconSettings, systemItems...),
 	}
 	return u
+}
+
+type captureSummaryCache struct {
+	path string
+	once sync.Once
+	data captureSummary
+	err  error
+}
+
+func (c *captureSummaryCache) load() (captureSummary, error) {
+	c.once.Do(func() { c.data, c.err = summarizeCapture(c.path) })
+	return c.data, c.err
+}
+
+func (u *ui) captureFilesFolder() *menuItem {
+	item := folder("PCAP files", iconFolder)
+	item.value = func() string {
+		count, _, ok := u.storageStats()
+		if !ok {
+			return "n/a"
+		}
+		return strconv.Itoa(count)
+	}
+	item.childrenFn = func() []*menuItem {
+		files := recentCaptureFiles(0)
+		if len(files) == 0 {
+			return []*menuItem{{icon: staticIcon(iconFolder), label: "No captures", value: func() string { return "-" }}}
+		}
+		children := make([]*menuItem, 0, len(files))
+		for _, file := range files {
+			cache := &captureSummaryCache{path: file.Path}
+			// File rows are already opened with OK:open. Hide folder()'s
+			// right-aligned OPEN value so it cannot collide with long PCAP names.
+			fileItem := folder(compactLCDValue(file.Name, 23), iconFolder,
+				&menuItem{icon: staticIcon(iconBars), label: "Packets", value: func() string {
+					summary, err := cache.load()
+					if err != nil {
+						return "ERR"
+					}
+					return formatCount(summary.Packets)
+				}},
+				&menuItem{icon: staticIcon(iconFolder), label: "Size", value: func() string {
+					summary, err := cache.load()
+					if err != nil {
+						return "ERR"
+					}
+					return formatStorageBytes(summary.Bytes)
+				}},
+				&menuItem{icon: staticIcon(iconClock), label: "Modified", value: func() string { return file.ModTime.Format("01-02 15:04") }},
+				&menuItem{icon: staticIcon(iconFilter), label: "Last proto", value: func() string {
+					summary, err := cache.load()
+					if err != nil {
+						return "ERR"
+					}
+					if !summary.HasLast {
+						return "n/a"
+					}
+					return summary.Latest.Protocol
+				}},
+				&menuItem{icon: staticIcon(iconWifi), label: "Source", value: func() string {
+					summary, err := cache.load()
+					if err != nil {
+						return "ERR"
+					}
+					if !summary.HasLast {
+						return "n/a"
+					}
+					return compactLCDValue(packetEndpoint(summary.Latest.SourceIP, summary.Latest.SourceMAC), 18)
+				}},
+				&menuItem{icon: staticIcon(iconWifi), label: "Destination", value: func() string {
+					summary, err := cache.load()
+					if err != nil {
+						return "ERR"
+					}
+					if !summary.HasLast {
+						return "n/a"
+					}
+					return compactLCDValue(packetEndpoint(summary.Latest.DestIP, summary.Latest.DestMAC), 18)
+				}},
+			)
+			fileItem.value = nil
+			children = append(children, fileItem)
+		}
+		return children
+	}
+	return item
+}
+
+func compactLCDValue(s string, maxRunes int) string {
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	if maxRunes < 4 {
+		return string(r[:maxRunes])
+	}
+	return string(r[:maxRunes-3]) + "..."
+}
+
+func (u *ui) packetListFolder() *menuItem {
+	item := folder("Packet List", iconBars)
+	item.childrenFn = func() []*menuItem {
+		packets := recentPackets(u.filterMode, 8)
+		if len(packets) == 0 {
+			return []*menuItem{{icon: staticIcon(iconBars), label: "No matches", value: func() string { return "-" }}}
+		}
+		items := make([]*menuItem, 0, len(packets))
+		for _, packet := range packets {
+			p := packet
+			remote := packetEndpoint(p.DestIP, p.DestMAC)
+			label := compactLCDValue(p.Protocol+" "+remote, 20)
+			entry := folder(label, iconBars, packetDetailMenu(func() (PacketInfo, bool) { return p, true })...)
+			entry.value = func() string { return fmt.Sprintf("%dB", p.Length) }
+			items = append(items, entry)
+		}
+		return items
+	}
+	return item
+}
+
+func (u *ui) packetDetailItems() []*menuItem {
+	return packetDetailMenu(func() (PacketInfo, bool) { return latestPacket(u.filterMode) })
+}
+
+func packetDetailMenu(read func() (PacketInfo, bool)) []*menuItem {
+	value := func(field func(PacketInfo) string) func() string {
+		return func() string {
+			p, ok := read()
+			if !ok {
+				return "waiting"
+			}
+			return compactLCDValue(field(p), 18)
+		}
+	}
+	return []*menuItem{
+		{icon: staticIcon(iconBars), label: "Frame", value: value(func(p PacketInfo) string { return p.Frame })},
+		{icon: staticIcon(iconFilter), label: "Protocol", value: value(func(p PacketInfo) string { return p.Protocol })},
+		{icon: staticIcon(iconWifi), label: "Source", value: value(func(p PacketInfo) string { return packetEndpoint(p.SourceIP, p.SourceMAC) })},
+		{icon: staticIcon(iconWifi), label: "Destination", value: value(func(p PacketInfo) string { return packetEndpoint(p.DestIP, p.DestMAC) })},
+		{icon: staticIcon(iconBars), label: "Ports", value: value(packetPorts)},
+		{icon: staticIcon(iconFolder), label: "Length", value: value(func(p PacketInfo) string { return fmt.Sprintf("%d B", p.Length) })},
+		{icon: staticIcon(iconRadio), label: "RSSI", value: value(func(p PacketInfo) string {
+			if !p.HasRSSI {
+				return "n/a"
+			}
+			return fmt.Sprintf("%d dBm", p.RSSI)
+		})},
+		{icon: staticIcon(iconWifi), label: "Channel", value: value(func(p PacketInfo) string {
+			if p.Channel == 0 {
+				return "n/a"
+			}
+			return strconv.Itoa(p.Channel)
+		})},
+		{icon: staticIcon(iconClock), label: "Seen", value: value(func(p PacketInfo) string { return p.At.Format("15:04:05") })},
+	}
+}
+
+func (u *ui) networkOverviewItems(ctl *Controller) []*menuItem {
+	return []*menuItem{
+		{icon: staticIcon(iconWifi), label: "Interface", value: func() string { return compactLCDValue(ctl.Interface(), 18) }},
+		{icon: staticIcon(iconRadio), label: "Channel", value: func() string {
+			if channel := ctl.Channel(); channel > 0 {
+				return strconv.Itoa(channel)
+			}
+			return "n/a"
+		}},
+		{icon: staticIcon(iconBars), label: "Networks", value: func() string {
+			count, _, _ := networkOverviewSnapshot()
+			return strconv.Itoa(count)
+		}},
+		{icon: staticIcon(iconWifi), label: "Strongest", value: func() string {
+			_, best, ok := networkOverviewSnapshot()
+			if !ok {
+				return "waiting"
+			}
+			name := best.SSID
+			if name == "" || name == "<hidden>" || name == "<no-ssid-tag>" {
+				name = best.BSSID
+			}
+			return compactLCDValue(name, 18)
+		}},
+		{icon: staticIcon(iconWifi), label: "Best RSSI", value: func() string {
+			_, best, ok := networkOverviewSnapshot()
+			if !ok {
+				return "n/a"
+			}
+			return fmt.Sprintf("%d dBm", best.RSSI)
+		}},
+		{icon: staticIcon(iconWifi), label: "Best BSSID", value: func() string {
+			_, best, ok := networkOverviewSnapshot()
+			if !ok {
+				return "n/a"
+			}
+			return compactLCDValue(best.BSSID, 18)
+		}},
+		{icon: staticIcon(iconBars), label: "Packets", value: func() string { return formatCount(packetCount("ALL")) }},
+		{icon: staticIcon(iconFolder), label: "Capture", value: func() string {
+			if ctl.Running() {
+				return "REC"
+			}
+			if ctl.CaptureFileOpen() {
+				return "PAUSE"
+			}
+			return "SAVED"
+		}},
+	}
 }
 
 func (u *ui) invalidateStorageStats() {
@@ -299,6 +598,21 @@ func (u *ui) storageStats() (int, int64, bool) {
 		}
 		count++
 		size += info.Size()
+	}
+	// Save As copies live in a single dedicated subdirectory. Include them in
+	// the displayed totals without recursively walking unrelated folders.
+	if exports, err := os.ReadDir(filepath.Join(storage.PcapDir, "exports")); err == nil {
+		for _, entry := range exports {
+			if entry.IsDir() || filepath.Ext(entry.Name()) != ".pcapng" {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				continue
+			}
+			count++
+			size += info.Size()
+		}
 	}
 	u.storageFileCount = count
 	u.storageBytes = size
@@ -365,7 +679,7 @@ func (u *ui) filterItem(ic *icon, label string, field func(*FilterConfig) *bool)
 			}
 			ctl.UpdateFilter(func(c *FilterConfig) { f := field(c); *f = !*f })
 		},
-		hint: "RIGHT/OK:toggle",
+		hint: "OK:toggle",
 	}
 }
 
@@ -395,19 +709,23 @@ func (u *ui) confirmItem(ic *icon, label string, run func()) *menuItem {
 			armedAt = time.Now()
 		},
 		cancel: func() { armedAt = time.Time{} },
-		hint:   "RIGHT/OK twice",
+		hint:   "OK x2",
 	}
 }
 
 func (u *ui) enter(it *menuItem) {
 	u.pages = append(u.pages, menuPage{title: u.title, items: u.items, sel: u.sel, top: u.top})
-	back := &menuItem{icon: staticIcon(iconBack), label: "Back", hint: "LEFT:back", do: func(a action) {
+	back := &menuItem{icon: staticIcon(iconBack), label: "Back", hint: "L:back", do: func(a action) {
 		if a == actPress {
 			u.back()
 		}
 	}}
 	u.title = it.label
-	u.items = append([]*menuItem{back}, it.children...)
+	children := it.children
+	if it.childrenFn != nil {
+		children = it.childrenFn()
+	}
+	u.items = append([]*menuItem{back}, children...)
 	u.sel, u.top = 0, 0
 }
 
@@ -495,7 +813,7 @@ func (u *ui) act(a action) {
 		return
 	}
 	it := u.items[u.sel]
-	if a == actPress && len(it.children) > 0 {
+	if a == actPress && (len(it.children) > 0 || it.childrenFn != nil) {
 		u.enter(it)
 		return
 	}
@@ -568,11 +886,11 @@ func (u *ui) render(c *canvas) {
 		footer = u.items[u.sel].hint
 	}
 	c.text(8, footerY+2, footer, colTealDim)
-	k1 := "K1:new file"
+	k1 := "K1:new"
 	if u.ctl.CaptureFileOpen() {
 		k1 = "K1:pause"
 		if !u.ctl.Running() {
-			k1 = "K1:start"
+			k1 = "K1:go"
 		}
 	}
 	c.textRight(lcdW-8, footerY+2, k1, colTealDim)

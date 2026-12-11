@@ -1,11 +1,13 @@
 package app
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -113,7 +115,7 @@ func TestFolderNavigationAndControllerSettings(t *testing.T) {
 	}
 }
 
-func TestSystemStorageFolderShowsFileCountAndUsage(t *testing.T) {
+func TestFilesFolderShowsFileCountAndUsage(t *testing.T) {
 	oldWD, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -129,27 +131,154 @@ func TestSystemStorageFolderShowsFileCountAndUsage(t *testing.T) {
 	if err := os.MkdirAll("pcapng", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join("pcapng", "saved.pcapng"), make([]byte, 2048), 0o644); err != nil {
+	pcapPath := filepath.Join("pcapng", "saved.pcapng")
+	writer, err := NewPcapNGWriter(pcapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WritePacket(time.Now(), testIPv4DataFrame(6, 40000, 80)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
 
 	u, _ := testUI(t)
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 5; i++ {
 		u.handle(btnDown)
 	}
-	u.handle(btnPress) // System folder
-	u.handle(btnDown)  // Storage folder
-	u.handle(btnPress)
-	if u.title != "Storage" {
-		t.Fatalf("title = %q, want Storage", u.title)
+	u.handle(btnPress) // Files tab
+	if u.title != "Files" {
+		t.Fatalf("title = %q, want Files", u.title)
 	}
+	u.handle(btnDown) // Save As
 	u.handle(btnDown) // PCAP files
 	if got := u.items[u.sel].value(); got != "1" {
-		t.Errorf("PCAP files = %q, want 1", got)
+		t.Errorf("PCAP files count = %q, want 1", got)
 	}
+	u.handle(btnPress) // Open the unified PCAP files browser
+	if u.title != "PCAP files" || len(u.items) != 2 || u.items[1].label != "saved.pcapng" {
+		t.Fatalf("PCAP browser = title %q, items %#v; want saved.pcapng", u.title, u.items)
+	}
+	if u.items[1].value != nil {
+		t.Fatalf("PCAP file row should not draw the OPEN value at the right edge")
+	}
+	u.handle(btnDown)  // Select saved.pcapng
+	u.handle(btnPress) // Open its details
+	if u.title != "saved.pcapng" {
+		t.Fatalf("selected file title = %q, want saved.pcapng", u.title)
+	}
+	u.handle(btnDown) // Packets
+	if got := u.items[u.sel].value(); got != "1" {
+		t.Errorf("saved capture packet count = %q, want 1", got)
+	}
+	u.handle(btnLeft) // Back to PCAP files
+	u.handle(btnLeft) // Back to Files, selection restored to PCAP files
+	u.handle(btnDown) // Clear Capture
 	u.handle(btnDown) // PCAP usage
-	if got := u.items[u.sel].value(); got != "2.0 KB" {
-		t.Errorf("PCAP usage = %q, want 2.0 KB", got)
+	if got, want := u.items[u.sel].value(), formatStorageBytes(func() int64 { info, _ := os.Stat(pcapPath); return info.Size() }()); got != want {
+		t.Errorf("PCAP usage = %q, want %q", got, want)
+	}
+}
+
+func TestPCAPFilesFolderListsAllCaptures(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldWD); err != nil {
+			t.Errorf("restore working directory: %v", err)
+		}
+	})
+	if err := os.MkdirAll("pcapng", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		fileName := fmt.Sprintf("capture-%02d.pcapng", i)
+		if i == 0 {
+			fileName = "capture-2026-12-11-extremely-long-filename.pcapng"
+		}
+		name := filepath.Join("pcapng", fileName)
+		if err := os.WriteFile(name, []byte("pcapng"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u, _ := testUI(t)
+	entries := u.captureFilesFolder().childrenFn()
+	if len(entries) != 10 {
+		t.Fatalf("PCAP browser returned %d files, want all 10", len(entries))
+	}
+	for _, entry := range entries {
+		if entry.value != nil {
+			t.Errorf("PCAP row %q still has a right-aligned value", entry.label)
+		}
+		if n := len([]rune(entry.label)); n > 23 {
+			t.Errorf("PCAP row label %q has %d runes, want at most 23", entry.label, n)
+		}
+	}
+}
+
+func TestFilesTabOwnsFileActionsAndAppearanceHasPaletteIcon(t *testing.T) {
+	u, _ := testUI(t)
+	if len(u.items) != 7 {
+		t.Fatalf("root menu items = %d, want 7", len(u.items))
+	}
+	if u.items[4].label != "Appearance" || u.items[4].icon() != iconPalette {
+		t.Fatalf("Appearance menu icon = %p, want dedicated palette icon %p", u.items[4].icon(), iconPalette)
+	}
+	if u.items[5].label != "Files" {
+		t.Fatalf("root item 6 = %q, want Files", u.items[5].label)
+	}
+
+	// The Capture tab keeps recording controls, not file-manager operations.
+	u.handle(btnPress)
+	for _, item := range u.items {
+		if item.label == "Save As" || item.label == "PCAP files" || item.label == "Clear Capture" {
+			t.Fatalf("file action %q still appears in Capture", item.label)
+		}
+	}
+	u.handle(btnLeft)
+
+	// Files contains those actions and the moved storage information.
+	for i := 0; i < 5; i++ {
+		u.handle(btnDown)
+	}
+	u.handle(btnPress)
+	want := map[string]bool{
+		"Save As": false, "PCAP files": false, "Clear Capture": false,
+		"PCAP usage": false, "Export": false,
+	}
+	for _, item := range u.items {
+		if _, ok := want[item.label]; ok {
+			want[item.label] = true
+		}
+	}
+	for label, found := range want {
+		if !found {
+			t.Errorf("Files tab is missing %q", label)
+		}
+	}
+	for _, item := range u.items {
+		if item.label == "Export dir" {
+			t.Errorf("Files tab should use the compact Export label, not %q", item.label)
+		}
+	}
+	for _, item := range u.items {
+		if item.label == "Open Capture" || item.label == "PCAP dir" {
+			t.Errorf("duplicate/hidden storage entry %q should be removed", item.label)
+		}
+	}
+
+	// System is now reserved for shutdown actions only.
+	u.handle(btnLeft)
+	u.handle(btnDown)
+	u.handle(btnPress)
+	if u.title != "System" || len(u.items) != 3 {
+		t.Fatalf("System page should contain Back, Exit and Power off; title=%q items=%d", u.title, len(u.items))
 	}
 }
 
@@ -347,6 +476,7 @@ func TestIdleCaptureCanBeStartedFromCaptureMenu(t *testing.T) {
 	}
 
 	u.handle(btnRight) // Open the Capture folder.
+	u.handle(btnDown)  // Skip the Back row and select Capture.
 	u.handle(btnRight) // Start Capture.
 	if !ctl.Running() || !ctl.CaptureFileOpen() {
 		t.Fatal("Capture menu action should create a file and start recording")
@@ -356,4 +486,44 @@ func TestIdleCaptureCanBeStartedFromCaptureMenu(t *testing.T) {
 	if _, _, err := closeCaptureFile(); err != nil {
 		t.Fatalf("close test capture: %v", err)
 	}
+}
+
+func TestAnalyzerProtocolFilterAndAppearanceColorMenu(t *testing.T) {
+	u, ctl := testUI(t)
+	resetPacketLedger()
+	defer resetPacketLedger()
+	livePacketLedger.add(PacketInfo{Protocol: "HTTP"})
+	livePacketLedger.add(PacketInfo{Protocol: "DNS"})
+
+	for i := 0; i < 3; i++ { // Analyzer is the fourth root item
+		u.handle(btnDown)
+	}
+	u.handle(btnPress)
+	if u.title != "Analyzer" {
+		t.Fatalf("opened page = %q, want Analyzer", u.title)
+	}
+	u.handle(btnDown)  // Protocol
+	u.handle(btnRight) // ALL -> TCP
+	if u.filterMode != "TCP" {
+		t.Fatalf("protocol filter = %q, want TCP", u.filterMode)
+	}
+	u.handle(btnDown) // Matched
+	if got := u.items[u.sel].value(); got != "1" {
+		t.Fatalf("TCP matched count = %q, want 1", got)
+	}
+	u.handle(btnDown)  // Packet List
+	u.handle(btnPress) // Open the list filtered to TCP
+	if u.title != "Packet List" || len(u.items) != 2 || !strings.HasPrefix(u.items[1].label, "HTTP") {
+		t.Fatalf("TCP packet list did not filter out DNS: title=%q items=%#v", u.title, u.items)
+	}
+	u.handle(btnLeft)  // back to Analyzer
+	u.handle(btnLeft)  // back to root (selection restored on Analyzer)
+	u.handle(btnDown)  // Appearance
+	u.handle(btnPress) // Appearance
+	u.handle(btnDown)  // Color
+	u.handle(btnRight) // Teal -> Green
+	if got := ctl.Theme(); got != "Green" {
+		t.Fatalf("theme = %q, want Green", got)
+	}
+	applyTheme("Teal")
 }
