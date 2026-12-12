@@ -144,6 +144,20 @@ CREATE TABLE IF NOT EXISTS arp_entries (
 );
 CREATE INDEX IF NOT EXISTS idx_arp_entries_last_seen ON arp_entries(last_seen);
 
+CREATE TABLE IF NOT EXISTS ipv6_observations (
+	kind       TEXT NOT NULL,
+	address    TEXT NOT NULL,
+	mac        TEXT NOT NULL DEFAULT '',
+	detail     TEXT NOT NULL DEFAULT '',
+	interface  TEXT NOT NULL DEFAULT '',
+	count      INTEGER NOT NULL DEFAULT 1,
+	first_seen INTEGER NOT NULL,
+	last_seen  INTEGER NOT NULL,
+	pcap_file  TEXT,
+	PRIMARY KEY(kind, address, interface)
+);
+CREATE INDEX IF NOT EXISTS idx_ipv6_observations_last_seen ON ipv6_observations(last_seen);
+
 CREATE TABLE IF NOT EXISTS conversations (
 	protocol   TEXT NOT NULL,
 	endpoint_a TEXT NOT NULL,

@@ -1,5 +1,5 @@
 [Unit]
-Description=Trufflerr passive Wi-Fi monitor
+Description=Trufflerr passive Wi-Fi and Ethernet capture appliance
 Wants=systemd-udev-settle.service
 After=systemd-udev-settle.service
 

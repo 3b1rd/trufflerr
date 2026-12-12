@@ -166,3 +166,66 @@ func TestNextCapturePathUsesBareTimestampAndSuffix(t *testing.T) {
 		t.Fatalf("next capture path = %q, want a distinct .pcapng path", second)
 	}
 }
+
+func TestCaptureFileRollsOverAtConfiguredSize(t *testing.T) {
+	oldInterface := activeCaptureInterface
+	oldMax := captureMaxFileBytes.Load()
+	oldMin := captureMinFreeBytes.Load()
+	oldRollovers := captureRollovers.Load()
+	oldStorageLow := captureStorageLow.Load()
+	oldRunning := captureRunning.Load()
+	root := t.TempDir()
+	initialDir := filepath.Join(root, "custom")
+	if err := os.MkdirAll(initialDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	activeCaptureInterface = "wlan0"
+	configureCaptureStorage(70, 0)
+	resetCaptureDiagnostics()
+	t.Cleanup(func() {
+		captureRunning.Store(false)
+		if captureFileOpen() {
+			_, _, _ = closeCaptureFile()
+		}
+		activeCaptureInterface = oldInterface
+		configureCaptureStorage(oldMax, oldMin)
+		captureRollovers.Store(oldRollovers)
+		captureStorageLow.Store(oldStorageLow)
+		captureRunning.Store(oldRunning)
+	})
+
+	initial := filepath.Join(initialDir, "initial.pcapng")
+	if err := openCaptureFileWithLinkType(initial, linkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	captureRunning.Store(true)
+	for i := 0; i < 2; i++ {
+		frameMu.Lock()
+		err := writeCapturePacketLocked([]byte{1, 2, 3, 4})
+		frameMu.Unlock()
+		if err != nil {
+			t.Fatalf("write packet %d: %v", i+1, err)
+		}
+	}
+	if got := captureRollovers.Load(); got != 1 {
+		t.Fatalf("rollovers = %d, want 1", got)
+	}
+	if got := atomicLoadPackets(); got != 2 {
+		t.Fatalf("session packets = %d, want 2", got)
+	}
+	if got := currentCapturePath(); got == initial {
+		t.Fatalf("capture path did not advance after rollover: %s", got)
+	}
+	if filepath.Dir(currentCapturePath()) != initialDir {
+		t.Fatalf("rollover moved out of the explicit output directory: %s", currentCapturePath())
+	}
+	if _, err := os.Stat(initial); err != nil {
+		t.Fatalf("first segment missing: %v", err)
+	}
+	if _, err := os.Stat(currentCapturePath()); err != nil {
+		t.Fatalf("second segment missing: %v", err)
+	}
+	if _, _, err := closeCaptureFile(); err != nil {
+		t.Fatal(err)
+	}
+}

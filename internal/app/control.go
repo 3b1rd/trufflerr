@@ -41,6 +41,8 @@ const (
 
 	minLenMax  = 64
 	minLenStep = 2
+
+	lcdBrightnessStep = 10
 )
 
 // chanPreset is a selectable channel set: several channels = hop,
@@ -133,9 +135,11 @@ type Controller struct {
 	theme              string
 	invertColors       bool
 	rotation           int
+	brightness         int
 	splashEnabled      bool
 	onChange           func()
 	onRotation         func(int) error
+	onBrightness       func(int) error
 	onInterfaceRestart func() error
 	onServiceRestart   func() error
 }
@@ -146,6 +150,7 @@ func newController(iface string, channels []int, dwell time.Duration, filter Fil
 		fd:            -1,
 		filter:        filter,
 		dwell:         dwell,
+		brightness:    lcdBrightnessMax,
 		presets:       buildChannelPresets(channels),
 		iface:         iface,
 		ifaceKind:     interfaceKindWiFi,
@@ -191,7 +196,10 @@ func (c *Controller) Running() bool { return captureRunning.Load() }
 
 func (c *Controller) SetRunning(on bool) {
 	if on && !captureFileOpen() {
-		return // a closed file must be explicitly replaced before capture resumes
+		return
+	}
+	if on && (captureStorageLow.Load() || captureWriteFailed.Load()) {
+		return
 	}
 	c.mu.Lock()
 	captureRunning.Store(on)
@@ -562,6 +570,45 @@ func (c *Controller) SetOnRotationChange(fn func(int) error) {
 	c.mu.Unlock()
 }
 
+func (c *Controller) Brightness() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return normalizeBrightness(c.brightness)
+}
+
+func (c *Controller) SetBrightness(percent int) bool {
+	percent = normalizeBrightness(percent)
+	c.mu.Lock()
+	changed := c.brightness != percent
+	c.brightness = percent
+	apply := c.onBrightness
+	c.mu.Unlock()
+	if apply != nil {
+		if err := apply(percent); err != nil {
+			log.Printf("applying LCD brightness: %v", err)
+		}
+	}
+	if changed {
+		c.notifyChange()
+	}
+	return changed
+}
+
+func (c *Controller) AdjustBrightness(steps int) int {
+	if steps == 0 {
+		return c.Brightness()
+	}
+	returnValue := c.Brightness() + steps*lcdBrightnessStep
+	c.SetBrightness(returnValue)
+	return c.Brightness()
+}
+
+func (c *Controller) SetOnBrightnessChange(fn func(int) error) {
+	c.mu.Lock()
+	c.onBrightness = fn
+	c.mu.Unlock()
+}
+
 func (c *Controller) Settings() AppSettings {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -574,6 +621,7 @@ func (c *Controller) Settings() AppSettings {
 		Theme:         c.theme,
 		InvertColors:  c.invertColors,
 		Rotation:      normalizeRotation(c.rotation),
+		Brightness:    normalizeBrightness(c.brightness),
 		SplashEnabled: c.splashEnabled,
 	}
 }

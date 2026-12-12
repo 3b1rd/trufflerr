@@ -63,6 +63,18 @@ type ARPRecord struct {
 	PCAPFile  string
 }
 
+type IPv6ObservationRecord struct {
+	Kind      string
+	Address   string
+	MAC       string
+	Detail    string
+	Interface string
+	Count     int64
+	FirstSeen time.Time
+	LastSeen  time.Time
+	PCAPFile  string
+}
+
 type ConversationRecord struct {
 	Protocol  string
 	EndpointA string
@@ -333,6 +345,57 @@ func (idx *IndexDB) ListARPEntries(limit int) ([]ARPRecord, error) {
 	return items, rows.Err()
 }
 
+func (idx *IndexDB) RecordIPv6Observation(v IPv6ObservationRecord) error {
+	if idx == nil || idx.db == nil || v.Kind == "" || v.Address == "" {
+		return nil
+	}
+	firstSeen := recordUnixTime(v.FirstSeen)
+	lastSeen := recordUnixTime(v.LastSeen)
+	if v.FirstSeen.IsZero() {
+		firstSeen = lastSeen
+	}
+	if v.Count < 1 {
+		v.Count = 1
+	}
+	_, err := idx.db.Exec(`
+		INSERT INTO ipv6_observations (kind, address, mac, detail, interface, count, first_seen, last_seen, pcap_file)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(kind, address, interface) DO UPDATE SET
+			mac = CASE WHEN excluded.mac != '' THEN excluded.mac ELSE ipv6_observations.mac END,
+			detail = CASE WHEN excluded.detail != '' THEN excluded.detail ELSE ipv6_observations.detail END,
+			count = MAX(ipv6_observations.count + 1, excluded.count),
+			last_seen = excluded.last_seen,
+			pcap_file = CASE WHEN excluded.pcap_file != '' THEN excluded.pcap_file ELSE ipv6_observations.pcap_file END
+	`, v.Kind, v.Address, v.MAC, v.Detail, v.Interface, v.Count, firstSeen, lastSeen, v.PCAPFile)
+	if err != nil {
+		return fmt.Errorf("record IPv6 observation %s %s: %w", v.Kind, v.Address, err)
+	}
+	return nil
+}
+
+func (idx *IndexDB) ListIPv6Observations(limit int) ([]IPv6ObservationRecord, error) {
+	if idx == nil || idx.db == nil {
+		return nil, nil
+	}
+	limit = clampLimit(limit, 100)
+	rows, err := idx.db.Query(`SELECT kind, address, mac, detail, interface, count, first_seen, last_seen, pcap_file FROM ipv6_observations ORDER BY last_seen DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]IPv6ObservationRecord, 0, limit)
+	for rows.Next() {
+		var v IPv6ObservationRecord
+		var first, last int64
+		if err := rows.Scan(&v.Kind, &v.Address, &v.MAC, &v.Detail, &v.Interface, &v.Count, &first, &last, &v.PCAPFile); err != nil {
+			return nil, err
+		}
+		v.FirstSeen, v.LastSeen = time.Unix(first, 0), time.Unix(last, 0)
+		items = append(items, v)
+	}
+	return items, rows.Err()
+}
+
 func (idx *IndexDB) RecordConversationDelta(v ConversationRecord, packetsAB, packetsBA, bytesAB, bytesBA uint64) error {
 	if idx == nil || idx.db == nil {
 		return nil
@@ -405,6 +468,7 @@ func (idx *IndexDB) PruneNetworkHistory() error {
 		`DELETE FROM dhcp_leases WHERE rowid NOT IN (SELECT rowid FROM dhcp_leases ORDER BY last_seen DESC LIMIT ?)`,
 		`DELETE FROM dns_queries WHERE id NOT IN (SELECT id FROM dns_queries ORDER BY first_seen DESC LIMIT ?)`,
 		`DELETE FROM arp_entries WHERE rowid NOT IN (SELECT rowid FROM arp_entries ORDER BY last_seen DESC LIMIT ?)`,
+		`DELETE FROM ipv6_observations WHERE rowid NOT IN (SELECT rowid FROM ipv6_observations ORDER BY last_seen DESC LIMIT ?)`,
 		`DELETE FROM conversations WHERE rowid NOT IN (SELECT rowid FROM conversations ORDER BY last_seen DESC LIMIT ?)`,
 	}
 	for _, statement := range statements {

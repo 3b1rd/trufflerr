@@ -19,6 +19,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 		SkipInterfaceSelectorOnce: true,
 		Channels:                  []int{1, 6, 11},
 		DwellMS:                   350,
+		Brightness:                60,
 		Filter: FilterConfig{
 			DropAck: true, DropRTS: true, DropCTS: false,
 			DropBlockAck: true, DropNullData: false, MinDot11Len: 26,
@@ -50,6 +51,35 @@ func TestLegacySettingsDefaultSplashEnabled(t *testing.T) {
 	}
 	if !store.snapshot().SplashEnabled {
 		t.Fatal("legacy settings without splash_enabled should keep the new splash enabled by default")
+	}
+	if got, want := store.snapshot().Brightness, lcdBrightnessMax; got != want {
+		t.Fatalf("legacy settings brightness = %d, want default %d", got, want)
+	}
+}
+
+func TestSettingsBrightnessIsClamped(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		json string
+		want int
+	}{
+		{name: "below minimum", json: `{"brightness":1}`, want: lcdBrightnessMin},
+		{name: "rounded to step", json: `{"brightness":67}`, want: 60},
+		{name: "above maximum", json: `{"brightness":120}`, want: lcdBrightnessMax},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "trufflerr.json")
+			if err := os.WriteFile(path, []byte(tc.json), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			store, err := loadSettings(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := store.snapshot().Brightness; got != tc.want {
+				t.Fatalf("brightness = %d, want %d", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -250,6 +280,41 @@ func TestControllerSplashSettingPersists(t *testing.T) {
 	}
 	if changes != 1 {
 		t.Fatalf("settings change notifications = %d, want 1", changes)
+	}
+}
+
+func TestControllerBrightnessClampsAndPersists(t *testing.T) {
+	ctl := newController("wlan0", []int{1, 6, 11}, 300000000, FilterConfig{})
+	var changes int
+	var applied int
+	ctl.SetOnChange(func() { changes++ })
+	ctl.SetOnBrightnessChange(func(percent int) error {
+		applied = percent
+		return nil
+	})
+	if got, want := ctl.Brightness(), lcdBrightnessMax; got != want {
+		t.Fatalf("default brightness = %d, want %d", got, want)
+	}
+	if !ctl.SetBrightness(30) {
+		t.Fatal("expected brightness to change")
+	}
+	if got, want := ctl.Settings().Brightness, 30; got != want {
+		t.Fatalf("saved brightness = %d, want %d", got, want)
+	}
+	if applied != 30 {
+		t.Fatalf("hardware brightness = %d, want 30", applied)
+	}
+	if got := ctl.AdjustBrightness(-10); got != lcdBrightnessMin {
+		t.Fatalf("brightness lower clamp = %d, want %d", got, lcdBrightnessMin)
+	}
+	if got := ctl.AdjustBrightness(-1); got != lcdBrightnessMin {
+		t.Fatalf("brightness fell below minimum: %d", got)
+	}
+	if got := ctl.AdjustBrightness(20); got != lcdBrightnessMax {
+		t.Fatalf("brightness upper clamp = %d, want %d", got, lcdBrightnessMax)
+	}
+	if changes != 3 {
+		t.Fatalf("settings change notifications = %d, want 3", changes)
 	}
 }
 

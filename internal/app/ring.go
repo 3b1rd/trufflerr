@@ -77,6 +77,8 @@ const (
 	bdBlockStatus    = 8
 	bdNumPkts        = 12
 	bdOffsetFirstPkt = 16
+	bdHeaderLen      = 48
+	tpacket3MACMin   = 68 // aligned tpacket3_hdr plus sockaddr_ll for SOCK_RAW
 
 	// Ring sizing. ringBlockSize must be a multiple of the page size
 	// (4096 here comfortably divides 128 KiB); ringFrameSize must
@@ -108,6 +110,7 @@ type ringReader struct {
 	curBlock int
 	curOff   int // byte offset of the next unread packet within blockBytes(curBlock)
 	pktsLeft int // packets in the current block we haven't consumed yet
+	closed   bool
 }
 
 // setupRing switches fd (an already-bound AF_PACKET/SOCK_RAW socket,
@@ -137,6 +140,7 @@ func setupRing(fd int) (*ringReader, error) {
 	total := ringBlockSize * ringBlockNr
 	mem, err := unix.Mmap(fd, 0, total, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
 	if err != nil {
+		_ = disablePacketRing(fd)
 		return nil, fmt.Errorf("mmap ring (%d bytes): %w", total, err)
 	}
 
@@ -146,7 +150,19 @@ func setupRing(fd int) (*ringReader, error) {
 // Close unmaps the ring. It does not close fd — the caller opened
 // it and owns its lifetime.
 func (r *ringReader) Close() error {
-	return unix.Munmap(r.mem)
+	if r == nil || r.closed {
+		return nil
+	}
+	r.closed = true
+	if len(r.mem) == 0 {
+		return disablePacketRing(r.fd)
+	}
+	if err := unix.Munmap(r.mem); err != nil {
+		r.closed = false
+		return err
+	}
+	r.mem = nil
+	return disablePacketRing(r.fd)
 }
 
 func (r *ringReader) blockBytes(i int) []byte {
@@ -173,17 +189,23 @@ func (r *ringReader) NextFrame() ([]byte, error) {
 		block := r.blockBytes(r.curBlock)
 		frame, nextOffset, ok := readOnePacket(block, r.curOff)
 		r.pktsLeft--
-		if !ok || nextOffset == 0 || r.pktsLeft == 0 {
+		if !ok {
+			noteMalformedRingFrame()
+			r.retireCurrentBlock()
+			continue
+		}
+		if r.pktsLeft > 0 && nextOffset == 0 {
+			noteMalformedRingFrame()
+			r.retireCurrentBlock()
+			continue
+		}
+		out := make([]byte, len(frame))
+		copy(out, frame)
+		if nextOffset == 0 || r.pktsLeft == 0 {
 			r.retireCurrentBlock()
 		} else {
 			r.curOff += int(nextOffset)
 		}
-
-		if !ok {
-			continue // malformed packet entry; move on rather than return garbage
-		}
-		out := make([]byte, len(frame))
-		copy(out, frame)
 		return out, nil
 	}
 }
@@ -202,9 +224,20 @@ func (r *ringReader) advanceToReadyBlock() error {
 		}
 	}
 
+	if len(block) < bdOffsetFirstPkt+4 {
+		noteMalformedRingFrame()
+		r.retireCurrentBlock()
+		return nil
+	}
 	numPkts := binary.LittleEndian.Uint32(block[bdNumPkts : bdNumPkts+4])
 	offsetToFirst := binary.LittleEndian.Uint32(block[bdOffsetFirstPkt : bdOffsetFirstPkt+4])
 	if numPkts == 0 {
+		r.retireCurrentBlock()
+		return nil
+	}
+	maxPackets := uint32(len(block) / 26)
+	if numPkts > maxPackets || offsetToFirst < bdHeaderLen || uint64(offsetToFirst) >= uint64(len(block)) {
+		noteMalformedRingFrame()
 		r.retireCurrentBlock()
 		return nil
 	}
@@ -242,25 +275,33 @@ func (r *ringReader) poll() error {
 // wrong for the kernel it's running against, and the caller treats
 // it as "skip this packet", not as a reason to crash.
 func readOnePacket(block []byte, off int) (frame []byte, nextOffset uint32, ok bool) {
-	const fixedHdrLen = 26 // through tp_net (offset 24, 2 bytes) — see header comment
-	if off < 0 || off+fixedHdrLen > len(block) {
+	const fixedHdrLen = 26
+	if off < 0 || uint64(off)+fixedHdrLen > uint64(len(block)) {
 		return nil, 0, false
 	}
 	hdr := block[off:]
 	nextOffset = binary.LittleEndian.Uint32(hdr[0:4])
 	snaplen := binary.LittleEndian.Uint32(hdr[12:16])
 	macOff := binary.LittleEndian.Uint16(hdr[24:26])
-
-	start := off + int(macOff)
-	end := start + int(snaplen)
-	if start < off || end > len(block) || end < start {
+	if macOff < tpacket3MACMin {
 		return nil, nextOffset, false
 	}
-	return block[start:end], nextOffset, true
+	start := uint64(off) + uint64(macOff)
+	end := start + uint64(snaplen)
+	if end < start || end > uint64(len(block)) {
+		return nil, nextOffset, false
+	}
+	if nextOffset != 0 {
+		next := uint64(off) + uint64(nextOffset)
+		if uint64(nextOffset) < uint64(macOff)+uint64(snaplen) || next < end || next > uint64(len(block)) {
+			return nil, nextOffset, false
+		}
+	}
+	return block[int(start):int(end)], nextOffset, true
 }
 
 // storeBlockStatus/loadBlockStatus access a block's block_status
-// field (byte offset 4) as a genuine atomic word, not the four
+// field (byte offset 8) as a genuine atomic word, not the four
 // individual byte-stores binary.LittleEndian.PutUint32 would do.
 // That distinction matters here specifically: this word is how we
 // hand a block back to the kernel, which can start reusing it the
@@ -279,6 +320,10 @@ func storeBlockStatus(block []byte, status uint32) {
 func loadBlockStatus(block []byte) uint32 {
 	p := (*uint32)(unsafe.Pointer(&block[bdBlockStatus]))
 	return atomic.LoadUint32(p)
+}
+
+func disablePacketRing(fd int) error {
+	return rawSetsockopt(fd, solPacket, packetRxRing, make([]byte, 28))
 }
 
 // rawSetsockopt calls setsockopt(2) directly because PACKET_RX_RING

@@ -54,11 +54,18 @@ func repeats(b button) bool { return b == btnUp || b == btnDown }
 // watchButtons polls the HAT and sends one event per press (plus
 // repeats for UP/DOWN) until stop is closed.
 func watchButtons(chip *gpioChip, events chan<- button, stop <-chan struct{}, rotation func() int) error {
+	_, err := watchButtonsAsync(chip, events, stop, rotation)
+	return err
+}
+
+func watchButtonsAsync(chip *gpioChip, events chan<- button, stop <-chan struct{}, rotation func() int) (<-chan struct{}, error) {
 	lines, err := chip.requestInputPullUp(buttonPins[:], "trufflerr-keys")
 	if err != nil {
-		return fmt.Errorf("buttons: %w", err)
+		return nil, fmt.Errorf("buttons: %w", err)
 	}
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer lines.Close()
 		var (
 			raw      [numButtons]bool // previous raw sample
@@ -99,7 +106,7 @@ func watchButtons(chip *gpioChip, events chan<- button, stop <-chan struct{}, ro
 			}
 		}
 	}()
-	return nil
+	return done, nil
 }
 
 // buttonForRotation rotates directional joystick events to match the current

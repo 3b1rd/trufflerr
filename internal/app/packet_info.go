@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -45,6 +46,17 @@ type PacketInfo struct {
 	DHCPServerIP      string
 	DHCPHostname      string
 	DHCPLeaseSeconds  uint32
+	ICMPv6Type        string
+	ICMPv6Code        byte
+	IPv6Target        string
+	IPv6LinkMAC       string
+	DHCPv6Message     string
+	DHCPv6ClientDUID  string
+	DHCPv6ServerDUID  string
+	DHCPv6ClientMAC   string
+	DHCPv6Hostname    string
+	DHCPv6Address     string
+	DHCPv6Transaction string
 	ARPOperation      string
 	ARPSenderIP       string
 	ARPTargetIP       string
@@ -66,7 +78,7 @@ var livePacketLedger = packetLedger{
 	latest: make(map[string]PacketInfo),
 }
 
-var protocolFilters = []string{"ALL", "TCP", "UDP", "DNS", "HTTP", "ICMP", "ARP", "EAPOL", "LLDP", "DHCP", "NTP"}
+var protocolFilters = []string{"ALL", "TCP", "UDP", "DNS", "HTTP", "ICMP", "ICMPv6", "ARP", "EAPOL", "LLDP", "DHCP", "DHCPv6", "NTP"}
 
 func validProtocolFilter(s string) bool {
 	for _, v := range protocolFilters {
@@ -84,13 +96,15 @@ func protocolMatches(filter, protocol string) bool {
 	case "TCP":
 		return protocol == "TCP" || protocol == "HTTP" || protocol == "TLS"
 	case "UDP":
-		return protocol == "UDP" || protocol == "DNS" || protocol == "DHCP" || protocol == "NTP"
+		return protocol == "UDP" || protocol == "DNS" || protocol == "DHCP" || protocol == "DHCPv6" || protocol == "NTP"
 	case "DNS":
 		return protocol == "DNS"
 	case "HTTP":
 		return protocol == "HTTP"
 	case "ICMP":
-		return protocol == "ICMP" || protocol == "ICMPv6"
+		return protocol == "ICMP"
+	case "ICMPv6":
+		return protocol == "ICMPv6"
 	case "ARP":
 		return protocol == "ARP"
 	case "EAPOL":
@@ -99,6 +113,8 @@ func protocolMatches(filter, protocol string) bool {
 		return protocol == "LLDP"
 	case "DHCP":
 		return protocol == "DHCP"
+	case "DHCPv6":
+		return protocol == "DHCPv6"
 	case "NTP":
 		return protocol == "NTP"
 	default:
@@ -120,21 +136,17 @@ func (l *packetLedger) add(p PacketInfo) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.counts["ALL"]++
+	l.latest["ALL"] = p
 	for _, filter := range protocolFilters[1:] {
 		if packetMatchesFilter(filter, p) {
 			l.counts[filter]++
+			l.latest[filter] = p
 		}
 	}
-	l.latest["ALL"] = p
 	l.history = append(l.history, p)
 	if len(l.history) > 32 {
 		copy(l.history, l.history[len(l.history)-32:])
 		l.history = l.history[:32]
-	}
-	for _, filter := range protocolFilters[1:] {
-		if packetMatchesFilter(filter, p) {
-			l.latest[filter] = p
-		}
 	}
 }
 
@@ -547,13 +559,165 @@ func decodeTransport(p *PacketInfo, nextHeader byte, payload []byte) {
 		case isDHCPPort(p.SourcePort) || isDHCPPort(p.DestPort):
 			p.Protocol = "DHCP"
 			decodeDHCP(p, application)
+		case isDHCPv6Port(p.SourcePort) || isDHCPv6Port(p.DestPort):
+			p.Protocol = "DHCPv6"
+			decodeDHCPv6(p, application)
 		case p.SourcePort == 123 || p.DestPort == 123:
 			p.Protocol = "NTP"
 		}
 	case 1:
 		p.Protocol = "ICMP"
 	case 58:
-		p.Protocol = "ICMPv6"
+		decodeICMPv6(p, payload)
+	}
+}
+
+func decodeICMPv6(p *PacketInfo, icmp []byte) {
+	p.Protocol = "ICMPv6"
+	if len(icmp) < 4 {
+		return
+	}
+	p.ICMPv6Code = icmp[1]
+	typeNames := map[byte]string{
+		128: "ECHO REQUEST", 129: "ECHO REPLY", 130: "MLD QUERY",
+		131: "MLD REPORT", 132: "MLD DONE", 133: "ROUTER SOLICITATION",
+		134: "ROUTER ADVERTISEMENT", 135: "NEIGHBOR SOLICITATION",
+		136: "NEIGHBOR ADVERTISEMENT", 137: "REDIRECT",
+	}
+	p.ICMPv6Type = typeNames[icmp[0]]
+	if p.ICMPv6Type == "" {
+		p.ICMPv6Type = fmt.Sprintf("TYPE %d", icmp[0])
+	}
+
+	optionOffset := 0
+	switch icmp[0] {
+	case 133:
+		if len(icmp) < 8 {
+			return
+		}
+		optionOffset = 8
+	case 134:
+		if len(icmp) < 16 {
+			return
+		}
+		optionOffset = 16
+	case 135, 136:
+		if len(icmp) < 24 {
+			return
+		}
+		p.IPv6Target = net.IP(icmp[8:24]).String()
+		optionOffset = 24
+	case 137:
+		if len(icmp) < 40 {
+			return
+		}
+		p.IPv6Target = net.IP(icmp[8:24]).String()
+		optionOffset = 40
+	default:
+		return
+	}
+	p.IPv6LinkMAC = decodeNeighborLinkLayerOption(icmp[optionOffset:])
+}
+
+func decodeNeighborLinkLayerOption(options []byte) string {
+	for offset := 0; offset+2 <= len(options); {
+		optionType := options[offset]
+		optionLength := int(options[offset+1]) * 8
+		if optionLength == 0 || optionLength > len(options)-offset {
+			return ""
+		}
+		if (optionType == 1 || optionType == 2) && optionLength >= 8 {
+			return formatMACBytes(options[offset+2 : offset+8])
+		}
+		offset += optionLength
+	}
+	return ""
+}
+
+func duidLinkLayerMAC(duid []byte) string {
+	if len(duid) < 10 {
+		return ""
+	}
+	typeID := binary.BigEndian.Uint16(duid[:2])
+	hardwareTypeOffset := 2
+	linkAddressOffset := 4
+	switch typeID {
+	case 1:
+		if len(duid) < 14 {
+			return ""
+		}
+		linkAddressOffset = 8
+	case 3:
+		linkAddressOffset = 4
+	default:
+		return ""
+	}
+	if binary.BigEndian.Uint16(duid[hardwareTypeOffset:hardwareTypeOffset+2]) != 1 || len(duid) < linkAddressOffset+6 {
+		return ""
+	}
+	return formatMACBytes(duid[linkAddressOffset : linkAddressOffset+6])
+}
+
+func isDHCPv6Port(port uint16) bool {
+	return port == 546 || port == 547
+}
+
+func decodeDHCPv6(p *PacketInfo, message []byte) {
+	if len(message) < 4 {
+		return
+	}
+	typeNames := map[byte]string{
+		1: "SOLICIT", 2: "ADVERTISE", 3: "REQUEST", 4: "CONFIRM",
+		5: "RENEW", 6: "REBIND", 7: "REPLY", 8: "RELEASE",
+		9: "DECLINE", 11: "INFORMATION-REQUEST", 12: "RELAY-FORW",
+		13: "RELAY-REPL",
+	}
+	p.DHCPv6Message = typeNames[message[0]]
+	if p.DHCPv6Message == "" {
+		p.DHCPv6Message = fmt.Sprintf("TYPE %d", message[0])
+	}
+	p.DHCPv6Transaction = fmt.Sprintf("%06x", uint32(message[1])<<16|uint32(message[2])<<8|uint32(message[3]))
+	decodeDHCPv6Options(p, message[4:], 0)
+}
+
+func decodeDHCPv6Options(p *PacketInfo, options []byte, depth int) {
+	if depth > 4 {
+		return
+	}
+	for offset := 0; offset+4 <= len(options); {
+		code := binary.BigEndian.Uint16(options[offset : offset+2])
+		length := int(binary.BigEndian.Uint16(options[offset+2 : offset+4]))
+		offset += 4
+		if length > len(options)-offset {
+			return
+		}
+		option := options[offset : offset+length]
+		switch code {
+		case 1:
+			p.DHCPv6ClientDUID = hex.EncodeToString(option)
+			p.DHCPv6ClientMAC = duidLinkLayerMAC(option)
+		case 2:
+			p.DHCPv6ServerDUID = hex.EncodeToString(option)
+		case 3, 25:
+			if length >= 12 {
+				decodeDHCPv6Options(p, option[12:], depth+1)
+			}
+		case 4:
+			if length >= 4 {
+				decodeDHCPv6Options(p, option[4:], depth+1)
+			}
+		case 5:
+			if length >= 24 && p.DHCPv6Address == "" {
+				p.DHCPv6Address = net.IP(option[:16]).String()
+			}
+		case 39:
+			if length >= 2 {
+				if name, _, ok := readDNSName(option, 1); ok {
+					p.DHCPv6Hostname = name
+				}
+			}
+		}
+		offset += length
 	}
 }
 

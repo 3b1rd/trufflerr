@@ -14,18 +14,23 @@ import (
 )
 
 var (
-	// frameMu keeps a complete frame (pcap write + parser/index updates)
-	// on one side of a file boundary. Stop/save and start-new-file take
-	// the exclusive lock; the packet loop takes the shared lock.
+	// frameMu keeps each complete frame (pcap write + parser/index updates)
+	// on one side of a file boundary. Packet processing and file transitions
+	// take the exclusive lock so writer state cannot change mid-frame.
 	frameMu              sync.RWMutex
 	pcapWriter           *PcapNGWriter
 	capturePath          string
 	packetsWritten       uint64
+	captureFilePackets   uint64
+	captureLinkType      uint16
 	initialCaptureOutput string
 	vendorIndex          = storage.NewVendorIndex()
 )
 
-var errCaptureAlreadyOpen = errors.New("capture file is already open; save and stop it first")
+var (
+	errCaptureAlreadyOpen = errors.New("capture file is already open; save and stop it first")
+	errCaptureStorageLow  = errors.New("capture storage is below the configured free-space limit")
+)
 
 // openCaptureFile starts a new pcapng file. The caller must not enable
 // packet processing until this function has returned successfully.
@@ -40,12 +45,15 @@ func openCaptureFileWithLinkType(path string, linkType uint16) error {
 		return errCaptureAlreadyOpen
 	}
 	if path == "" {
-		path = nextCapturePath()
+		path = nextCapturePathForInterface(activeCaptureInterface)
 	}
 	if dir := filepath.Dir(path); dir != "." && dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("create capture directory: %w", err)
 		}
+	}
+	if err := captureStorageAllowsWrite(path); err != nil {
+		return err
 	}
 	writer, err := NewPcapNGWriterWithLinkType(path, linkType)
 	if err != nil {
@@ -53,6 +61,9 @@ func openCaptureFileWithLinkType(path string, linkType uint16) error {
 	}
 	pcapWriter = writer
 	capturePath = path
+	captureLinkType = linkType
+	captureFilePackets = 0
+	captureWriteFailed.Store(false)
 	atomic.StoreUint64(&packetsWritten, 0)
 	vendorIndex.BeginCaptureFile(path)
 	return nil
@@ -72,6 +83,7 @@ func closeCaptureFile() (string, uint64, error) {
 	}
 	writer := pcapWriter
 	pcapWriter = nil
+	captureFilePackets = 0
 	closeErr := writer.Close()
 	vendorIndex.Flush()
 	frameMu.Unlock()
@@ -97,6 +109,72 @@ func currentCaptureName() string {
 		return "none"
 	}
 	return filepath.Base(path)
+}
+
+// writeCapturePacketLocked writes one frame and rolls to a new PCAPNG file
+// before the configured per-file size limit would be exceeded. The caller
+// must hold frameMu for writing.
+func writeCapturePacketLocked(frame []byte) error {
+	if pcapWriter == nil {
+		return fmt.Errorf("capture file is not open")
+	}
+	if captureStorageLow.Load() {
+		captureRunning.Store(false)
+		return errCaptureStorageLow
+	}
+	maxBytes := captureMaxFileBytes.Load()
+	packetBlockBytes := int64(32 + ((len(frame) + 3) &^ 3))
+	if maxBytes > 0 && captureFilePackets > 0 && pcapWriter.Size()+packetBlockBytes > maxBytes {
+		if err := rotateCaptureFileLocked(); err != nil {
+			captureRunning.Store(false)
+			return fmt.Errorf("rotate capture file: %w", err)
+		}
+	}
+	if captureStorageLow.Load() {
+		captureRunning.Store(false)
+		return errCaptureStorageLow
+	}
+	if err := pcapWriter.WritePacket(time.Now(), frame); err != nil {
+		return err
+	}
+	captureFilePackets++
+	atomic.AddUint64(&packetsWritten, 1)
+	return nil
+}
+
+// rotateCaptureFileLocked starts the next segment without changing the
+// running state or resetting the session packet count.
+func rotateCaptureFileLocked() error {
+	if pcapWriter == nil {
+		return fmt.Errorf("capture file is not open")
+	}
+	dir := filepath.Dir(capturePath)
+	path := nextCapturePathInDirForInterface(dir, activeCaptureInterface, time.Now())
+	if err := captureStorageAllowsWrite(path); err != nil {
+		if captureStorageLow.Load() {
+			return fmt.Errorf("%w: %v", errCaptureStorageLow, err)
+		}
+		return err
+	}
+	newWriter, err := NewPcapNGWriterWithLinkType(path, captureLinkType)
+	if err != nil {
+		return err
+	}
+	oldWriter := pcapWriter
+	if err := oldWriter.Close(); err != nil {
+		_ = newWriter.Close()
+		_ = os.Remove(path)
+		pcapWriter = nil
+		vendorIndex.Flush()
+		return err
+	}
+	vendorIndex.Flush()
+	pcapWriter = newWriter
+	capturePath = path
+	captureFilePackets = 0
+	vendorIndex.BeginCaptureFile(path)
+	captureRollovers.Add(1)
+	return nil
 }
 
 // flushCapture periodically commits buffered pcapng blocks. A power
@@ -125,18 +203,25 @@ func nextCapturePathForInterface(iface string) string {
 // nextCapturePathForInterfaceAt keeps filename generation deterministic for
 // tests while using the compact YYMMDD_HHMM format in production.
 func nextCapturePathForInterfaceAt(iface string, started time.Time) string {
+	return nextCapturePathInDirForInterface(storage.PcapDir, iface, started)
+}
+
+func nextCapturePathInDirForInterface(dir, iface string, started time.Time) string {
+	if dir == "" {
+		dir = "."
+	}
 	base := started.Format("060102_1504")
 	if safeIface := sanitizeCaptureInterfaceName(iface); safeIface != "" {
 		base += "_" + safeIface
 	}
-	candidate := filepath.Join(storage.PcapDir, base+".pcapng")
+	candidate := filepath.Join(dir, base+".pcapng")
 	for suffix := 1; ; suffix++ {
 		if _, err := os.Stat(candidate); os.IsNotExist(err) {
 			return candidate
 		} else if err != nil {
 			return candidate
 		}
-		candidate = filepath.Join(storage.PcapDir, fmt.Sprintf("%s_%02d.pcapng", base, suffix))
+		candidate = filepath.Join(dir, fmt.Sprintf("%s_%02d.pcapng", base, suffix))
 	}
 }
 

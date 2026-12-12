@@ -8,25 +8,31 @@ import (
 	"time"
 )
 
+type startupLCDSession struct {
+	chip  *gpioChip
+	panel *lcd
+}
+
 // chooseInterfaceAtStartup keeps boot fully unattended when there is
 // no terminal: a saved Wi-Fi preference wins, then USB Wi-Fi, other Wi-Fi,
 // and finally Ethernet. A saved Ethernet preference is ignored for the
 // automatic timeout default when Wi-Fi is available. On a Pi with the LCD HAT it
 // shows a real selector and auto-confirms
 // the highlighted choice after a short boot window.
-func chooseInterfaceAtStartup(ifaces []wifiInterface, preferred string, lcdEnabled bool, rotation int, splashEnabled bool) (string, error) {
+func chooseInterfaceAtStartup(ifaces []wifiInterface, preferred string, lcdEnabled bool, rotation int, splashEnabled bool, brightness int) (string, *startupLCDSession, error) {
 	if len(ifaces) == 0 {
-		return "", fmt.Errorf("no capture interfaces found under /sys/class/net")
+		return "", nil, fmt.Errorf("no capture interfaces found under /sys/class/net")
 	}
 	if lcdEnabled {
-		chosen, err := chooseInterfaceOnLCD(ifaces, preferred, rotation, splashEnabled)
+		chosen, session, err := chooseInterfaceOnLCD(ifaces, preferred, rotation, splashEnabled, brightness)
 		if err == nil {
-			return chosen, nil
+			return chosen, session, nil
 		}
 		log.Printf("LCD interface selector unavailable: %v", err)
 	}
 	if stdinIsInteractive() {
-		return chooseInterfaceInteractive(ifaces, preferred)
+		chosen, err := chooseInterfaceInteractive(ifaces, preferred)
+		return chosen, nil, err
 	}
 	idx := startupDefaultInterfaceIndex(ifaces, preferred)
 	selected := ifaces[idx]
@@ -35,7 +41,7 @@ func chooseInterfaceAtStartup(ifaces []wifiInterface, preferred string, lcdEnabl
 		kind = "Wi-Fi"
 	}
 	log.Printf("headless startup: using %s interface %s", kind, selected.Name)
-	return selected.Name, nil
+	return selected.Name, nil, nil
 }
 
 func startupDefaultInterfaceIndex(ifaces []wifiInterface, preferred string) int {
@@ -80,34 +86,41 @@ func recommendedInterfaceIndex(ifaces []wifiInterface, preferred string) int {
 	return 0
 }
 
-// chooseInterfaceOnLCD owns the panel only during setup. Once a choice
-// is confirmed, it closes all GPIO/SPI handles so the normal menu can
-// initialize them after the monitor socket is ready.
-func chooseInterfaceOnLCD(ifaces []wifiInterface, preferred string, rotation int, splashEnabled bool) (string, error) {
+// chooseInterfaceOnLCD leaves the display initialized so the menu can take
+// over the same framebuffer without a visible panel reset.
+func chooseInterfaceOnLCD(ifaces []wifiInterface, preferred string, rotation int, splashEnabled bool, brightness int) (string, *startupLCDSession, error) {
 	chip, err := openGPIOChip("/dev/gpiochip0")
 	if err != nil {
-		return "", fmt.Errorf("gpio: %w", err)
+		return "", nil, fmt.Errorf("gpio: %w", err)
 	}
 	panel, err := newLCD(chip)
 	if err != nil {
 		chip.Close()
-		return "", fmt.Errorf("lcd: %w", err)
+		return "", nil, fmt.Errorf("lcd: %w", err)
 	}
-	defer chip.Close()
-	defer panel.Close()
+	keepOpen := false
+	defer func() {
+		if !keepOpen {
+			panel.Close()
+			chip.Close()
+		}
+	}()
+	if err := panel.SetBrightness(brightness); err != nil {
+		return "", nil, fmt.Errorf("LCD brightness: %w", err)
+	}
 	if err := panel.SetRotation(rotation); err != nil {
-		return "", fmt.Errorf("LCD rotation: %w", err)
+		return "", nil, fmt.Errorf("LCD rotation: %w", err)
 	}
 	if err := showStartupSplash(panel, splashEnabled); err != nil {
-		return "", fmt.Errorf("startup splash: %w", err)
+		return "", nil, fmt.Errorf("startup splash: %w", err)
 	}
 
 	events := make(chan button, 16)
 	stop := make(chan struct{})
-	if err := watchButtons(chip, events, stop, func() int { return rotation }); err != nil {
-		return "", err
+	done, err := watchButtonsAsync(chip, events, stop, func() int { return rotation })
+	if err != nil {
+		return "", nil, err
 	}
-	defer close(stop)
 
 	selected := startupDefaultInterfaceIndex(ifaces, preferred)
 	visibleTop := 0
@@ -152,7 +165,6 @@ func chooseInterfaceOnLCD(ifaces []wifiInterface, preferred string, rotation int
 				ifaceIcon = iconWifi
 			}
 			panel.icon(10, y+4, ifaceIcon, colTeal)
-			panel.text(34, y+4, iface.Name, colTeal)
 			kind := "ETH"
 			if iface.Kind == interfaceKindWiFi {
 				kind = "WIFI"
@@ -162,10 +174,9 @@ func chooseInterfaceOnLCD(ifaces []wifiInterface, preferred string, rotation int
 			} else if iface.Driver != "" {
 				kind = "ETH " + strings.ToUpper(iface.Driver)
 			}
-			if len(kind) > 8 {
-				kind = kind[:8]
-			}
-			panel.canvas.textRight(226, y+4, kind, colTealDim)
+			name, kind := fitRow(iface.Name, kind)
+			panel.text(rowTextX, y+4, name, colTeal)
+			panel.canvas.textRight(rowValueRight, y+4, kind, colTealDim)
 		}
 		panel.fillRect(0, footerY-1, lcdW, 1, colTealDim)
 		panel.text(8, footerY+2, "UP/DN SELECT  RIGHT/OK", colTealDim)
@@ -174,7 +185,12 @@ func chooseInterfaceOnLCD(ifaces []wifiInterface, preferred string, rotation int
 		}
 	}
 	draw()
+	chosen := ""
+	selectionComplete := false
 	for {
+		if selectionComplete {
+			break
+		}
 		select {
 		case b := <-events:
 			switch b {
@@ -183,18 +199,26 @@ func chooseInterfaceOnLCD(ifaces []wifiInterface, preferred string, rotation int
 			case btnDown:
 				selected = (selected + 1) % len(ifaces)
 			case btnRight, btnPress, btnKey1:
-				return ifaces[selected].Name, nil
+				chosen = ifaces[selected].Name
+				selectionComplete = true
 			}
-			draw()
+			if !selectionComplete {
+				draw()
+			}
 		case <-tick.C:
 			draw()
 		case <-deadline.C:
-			return ifaces[selected].Name, nil
+			chosen = ifaces[selected].Name
+			selectionComplete = true
 		}
 	}
+	close(stop)
+	<-done
+	keepOpen = true
+	return chosen, &startupLCDSession{chip: chip, panel: panel}, nil
 }
 
-func showStartupSplashOnLCD(rotation int) error {
+func showStartupSplashOnLCD(rotation int, brightness int) error {
 	chip, err := openGPIOChip("/dev/gpiochip0")
 	if err != nil {
 		return fmt.Errorf("gpio: %w", err)
@@ -205,6 +229,9 @@ func showStartupSplashOnLCD(rotation int) error {
 		return fmt.Errorf("lcd: %w", err)
 	}
 	defer panel.Close()
+	if err := panel.SetBrightness(brightness); err != nil {
+		return fmt.Errorf("LCD brightness: %w", err)
+	}
 	if err := panel.SetRotation(rotation); err != nil {
 		return fmt.Errorf("LCD rotation: %w", err)
 	}

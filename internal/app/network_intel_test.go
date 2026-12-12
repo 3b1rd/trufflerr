@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -198,5 +199,38 @@ func TestDNSPendingCorrelationIncludesDomainAndType(t *testing.T) {
 		if record.Domain == "two.example" && record.IsResponse {
 			t.Fatalf("DNS response should not complete another query: %+v", record)
 		}
+	}
+}
+
+func TestNetworkIntelligenceTracksIPv6NeighborDiscoveryAndDHCPv6(t *testing.T) {
+	resetNetworkIntelligence()
+	t.Cleanup(resetNetworkIntelligence)
+	at := time.Now()
+	observeNetworkPacket(PacketInfo{
+		At: at, SourceIP: "fe80::1", SourceMAC: "02:11:22:33:44:55",
+		ICMPv6Type: "NEIGHBOR SOLICITATION", IPv6Target: "fe80::2",
+		IPv6LinkMAC: "02:11:22:33:44:55",
+	}, "eth0", "capture.pcapng")
+	observeNetworkPacket(PacketInfo{
+		At: at.Add(time.Second), SourceIP: "fe80::1", SourceMAC: "02:11:22:33:44:55",
+		DHCPv6Message: "SOLICIT", DHCPv6ClientMAC: "02:11:22:33:44:55",
+		DHCPv6Transaction: "010203", DHCPv6Hostname: "sensor-one",
+	}, "eth0", "capture.pcapng")
+
+	records := networkIPv6Records(10)
+	if len(records) != 2 {
+		t.Fatalf("IPv6 observation count = %d, want 2: %+v", len(records), records)
+	}
+	foundNeighbor, foundDHCP := false, false
+	for _, record := range records {
+		switch record.Kind {
+		case "NEIGHBOR SOLICITATION":
+			foundNeighbor = record.Address == "fe80::2" && strings.Contains(record.Detail, "source=fe80::1")
+		case "DHCPv6 SOLICIT":
+			foundDHCP = record.Address == "fe80::1" && strings.Contains(record.Detail, "hostname=sensor-one")
+		}
+	}
+	if !foundNeighbor || !foundDHCP {
+		t.Fatalf("missing IPv6 neighbor or DHCPv6 history: %+v", records)
 	}
 }

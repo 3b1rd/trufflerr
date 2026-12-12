@@ -29,6 +29,7 @@ package app
 import (
 	"bytes"
 	"fmt"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -45,9 +46,11 @@ const (
 	// spidev's default per-write limit (module parameter bufsiz).
 	spiChunk = 4096
 
-	gpioLCDDC  = 25
-	gpioLCDRST = 27
-	gpioLCDBL  = 24
+	lcdBrightnessMin = 10
+	lcdBrightnessMax = 100
+	gpioLCDDC        = 25
+	gpioLCDRST       = 27
+	gpioLCDBL        = 24
 
 	lcdMADCTL         = 0x10 // known-good native Waveshare HAT orientation
 	lcdNativeRotation = 270
@@ -109,8 +112,10 @@ func (s *spiDev) Close() error { return unix.Close(s.fd) }
 type lcd struct {
 	*canvas
 	spi      *spiDev
-	out      *gpioLines // DC, RST, BL in that order
-	vals     [3]uint8
+	out      *gpioLines // DC and RST
+	pwm      *backlightPWM
+	pinMu    sync.Mutex
+	vals     [2]uint8
 	prev     []byte // last rotated frame sent, for diffing
 	rotated  []byte // reusable software-rotated frame
 	rotation int    // logical orientation selected by the user
@@ -119,7 +124,6 @@ type lcd struct {
 const (
 	pinDC = iota
 	pinRST
-	pinBL
 )
 
 func newLCD(chip *gpioChip) (*lcd, error) {
@@ -128,10 +132,16 @@ func newLCD(chip *gpioChip) (*lcd, error) {
 		return nil, fmt.Errorf("%s: %w (enable SPI in raspi-config)", spiDevicePath, err)
 	}
 	l := &lcd{canvas: newCanvas(lcdW, lcdH), spi: spi, rotation: lcdNativeRotation}
-	l.vals = [3]uint8{0, 1, 1} // DC low, RST released, backlight on
+	l.vals = [2]uint8{0, 1} // DC low, RST released
 	l.out, err = chip.requestOutputs(
-		[]uint32{gpioLCDDC, gpioLCDRST, gpioLCDBL}, l.vals[:], "trufflerr-lcd")
+		[]uint32{gpioLCDDC, gpioLCDRST}, l.vals[:], "trufflerr-lcd")
 	if err != nil {
+		spi.Close()
+		return nil, err
+	}
+	l.pwm, err = openBacklightPWM()
+	if err != nil {
+		l.out.Close()
 		spi.Close()
 		return nil, err
 	}
@@ -143,6 +153,8 @@ func newLCD(chip *gpioChip) (*lcd, error) {
 }
 
 func (l *lcd) setPin(pin int, v uint8) error {
+	l.pinMu.Lock()
+	defer l.pinMu.Unlock()
 	l.vals[pin] = v
 	return l.out.set(l.vals[:])
 }
@@ -283,14 +295,27 @@ func (l *lcd) flush() error {
 
 // backlight switches the backlight on or off.
 func (l *lcd) backlight(on bool) error {
-	v := uint8(0)
+	percent := 0
 	if on {
-		v = 1
+		percent = lcdBrightnessMax
 	}
-	return l.setPin(pinBL, v)
+	return l.pwm.setPercent(percent)
+}
+
+func (l *lcd) SetBrightness(percent int) error {
+	percent = normalizeBrightness(percent)
+	return l.pwm.setPercent(percent)
 }
 
 func (l *lcd) Close() error {
-	l.out.Close()
-	return l.spi.Close()
+	backlightErr := l.pwm.Close()
+	outErr := l.out.Close()
+	spiErr := l.spi.Close()
+	if backlightErr != nil {
+		return backlightErr
+	}
+	if outErr != nil {
+		return outErr
+	}
+	return spiErr
 }

@@ -323,3 +323,87 @@ func TestDecodeEthernetIPv6ExtensionHeader(t *testing.T) {
 		t.Fatalf("IPv6 UDP ports = %+v", got)
 	}
 }
+
+func TestDecodeIPv6NeighborDiscoveryOptions(t *testing.T) {
+	frame := make([]byte, 14+40+24+8)
+	copy(frame[0:6], []byte{0x33, 0x33, 0xff, 0x00, 0x00, 0x02})
+	copy(frame[6:12], []byte{0x02, 0x11, 0x22, 0x33, 0x44, 0x55})
+	binary.BigEndian.PutUint16(frame[12:14], 0x86dd)
+	ip := frame[14:]
+	ip[0] = 0x60
+	ip[6] = 58
+	copy(ip[8:24], net.ParseIP("fe80::1").To16())
+	copy(ip[24:40], net.ParseIP("ff02::1:ff00:2").To16())
+	icmp := ip[40:]
+	icmp[0] = 135
+	copy(icmp[8:24], net.ParseIP("fe80::2").To16())
+	icmp[24], icmp[25] = 1, 1
+	copy(icmp[26:32], []byte{0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee})
+
+	got := decodeEthernetPacketInfo(frame)
+	if got.Protocol != "ICMPv6" || got.ICMPv6Type != "NEIGHBOR SOLICITATION" {
+		t.Fatalf("ICMPv6 classification = %+v", got)
+	}
+	if got.IPv6Target != "fe80::2" || got.IPv6LinkMAC != "02:aa:bb:cc:dd:ee" {
+		t.Fatalf("neighbor discovery options = target %q MAC %q", got.IPv6Target, got.IPv6LinkMAC)
+	}
+}
+
+func TestDecodeDHCPv6ClientDUIDAndHostname(t *testing.T) {
+	message := []byte{1, 0x01, 0x02, 0x03}
+	clientDUID := []byte{0, 3, 0, 1, 0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee}
+	message = append(message, 0, 1, 0, byte(len(clientDUID)))
+	message = append(message, clientDUID...)
+	hostnameOption := []byte{0, 3, 'p', 'i', '0', 0}
+	message = append(message, 0, 39, 0, byte(len(hostnameOption)))
+	message = append(message, hostnameOption...)
+
+	frame := make([]byte, 14+40+8+len(message))
+	copy(frame[0:6], []byte{0x33, 0x33, 0, 1, 0, 2})
+	copy(frame[6:12], []byte{0x02, 0x11, 0x22, 0x33, 0x44, 0x55})
+	binary.BigEndian.PutUint16(frame[12:14], 0x86dd)
+	ip := frame[14:]
+	ip[0] = 0x60
+	ip[6] = 17
+	copy(ip[8:24], net.ParseIP("fe80::1").To16())
+	copy(ip[24:40], net.ParseIP("ff02::1:2").To16())
+	udp := ip[40:]
+	binary.BigEndian.PutUint16(udp[0:2], 546)
+	binary.BigEndian.PutUint16(udp[2:4], 547)
+	binary.BigEndian.PutUint16(udp[4:6], uint16(8+len(message)))
+	copy(udp[8:], message)
+
+	got := decodeEthernetPacketInfo(frame)
+	if got.Protocol != "DHCPv6" || got.DHCPv6Message != "SOLICIT" {
+		t.Fatalf("DHCPv6 classification = %+v", got)
+	}
+	if got.DHCPv6Transaction != "010203" || got.DHCPv6ClientMAC != "02:aa:bb:cc:dd:ee" || got.DHCPv6Hostname != "pi0" {
+		t.Fatalf("DHCPv6 client metadata = %+v", got)
+	}
+}
+
+func TestDecodeDHCPv6AddressInsideIANAOption(t *testing.T) {
+	message := []byte{7, 0x01, 0x02, 0x03}
+	clientDUID := []byte{0, 3, 0, 1, 0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee}
+	message = append(message, 0, 1, 0, byte(len(clientDUID)))
+	message = append(message, clientDUID...)
+
+	iaAddress := make([]byte, 24)
+	copy(iaAddress[:16], net.ParseIP("2001:db8::1234").To16())
+	binary.BigEndian.PutUint32(iaAddress[16:20], 3600)
+	binary.BigEndian.PutUint32(iaAddress[20:24], 7200)
+	iaNa := make([]byte, 12)
+	binary.BigEndian.PutUint32(iaNa[:4], 1)
+	binary.BigEndian.PutUint32(iaNa[4:8], 1800)
+	binary.BigEndian.PutUint32(iaNa[8:12], 3600)
+	iaNa = append(iaNa, 0, 5, 0, byte(len(iaAddress)))
+	iaNa = append(iaNa, iaAddress...)
+	message = append(message, 0, 3, byte(len(iaNa)>>8), byte(len(iaNa)))
+	message = append(message, iaNa...)
+
+	info := PacketInfo{}
+	decodeDHCPv6(&info, message)
+	if info.DHCPv6Message != "REPLY" || info.DHCPv6Address != "2001:db8::1234" {
+		t.Fatalf("DHCPv6 IA_NA address decode = %+v", info)
+	}
+}

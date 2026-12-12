@@ -46,6 +46,8 @@ type networkIntelligence struct {
 	dns           []storage.DNSRecord
 	dnsPending    map[string]pendingDNS
 	arp           map[string]storage.ARPRecord
+	ipv6          map[string]storage.IPv6ObservationRecord
+	ipv6Persisted map[string]time.Time
 	conversations map[string]*liveConversation
 }
 
@@ -54,6 +56,8 @@ var liveNetwork = networkIntelligence{
 	dhcp:          make(map[string]storage.DHCPLeaseRecord),
 	dnsPending:    make(map[string]pendingDNS),
 	arp:           make(map[string]storage.ARPRecord),
+	ipv6:          make(map[string]storage.IPv6ObservationRecord),
+	ipv6Persisted: make(map[string]time.Time),
 	conversations: make(map[string]*liveConversation),
 }
 
@@ -64,6 +68,8 @@ func resetNetworkIntelligence() {
 	liveNetwork.dns = nil
 	liveNetwork.dnsPending = make(map[string]pendingDNS)
 	liveNetwork.arp = make(map[string]storage.ARPRecord)
+	liveNetwork.ipv6 = make(map[string]storage.IPv6ObservationRecord)
+	liveNetwork.ipv6Persisted = make(map[string]time.Time)
 	liveNetwork.conversations = make(map[string]*liveConversation)
 	liveNetwork.mu.Unlock()
 }
@@ -84,6 +90,9 @@ func observeNetworkPacket(info PacketInfo, iface, pcapFile string) {
 	}
 	if info.ARPOperation != "" && info.ARPSenderIP != "" && info.ARPSenderMAC != "" {
 		observeARP(info, iface, pcapFile, at)
+	}
+	if info.ICMPv6Type != "" || info.DHCPv6Message != "" {
+		observeIPv6Packet(info, iface, pcapFile, at)
 	}
 	if info.TransportProtocol == "TCP" || info.TransportProtocol == "UDP" {
 		if info.HasPorts && info.SourceIP != "" && info.DestIP != "" {
@@ -210,6 +219,119 @@ func trimOldestDHCP(items map[string]storage.DHCPLeaseRecord) {
 		}
 	}
 	delete(items, oldestKey)
+}
+
+func observeIPv6Packet(info PacketInfo, iface, pcapFile string, at time.Time) {
+	if info.DHCPv6Message != "" {
+		address := info.DHCPv6Address
+		if address == "" {
+			address = info.SourceIP
+		}
+		if address == "" {
+			address = "::"
+		}
+		mac := info.DHCPv6ClientMAC
+		if mac == "" {
+			mac = info.SourceMAC
+		}
+		parts := make([]string, 0, 3)
+		if info.DHCPv6Transaction != "" {
+			parts = append(parts, "xid="+info.DHCPv6Transaction)
+		}
+		if info.DHCPv6ClientDUID != "" {
+			parts = append(parts, "client-duid="+info.DHCPv6ClientDUID)
+		}
+		if info.DHCPv6Hostname != "" {
+			parts = append(parts, "hostname="+info.DHCPv6Hostname)
+		}
+		if info.DHCPv6ServerDUID != "" {
+			parts = append(parts, "server-duid="+info.DHCPv6ServerDUID)
+		}
+		observeIPv6Record(storage.IPv6ObservationRecord{
+			Kind: "DHCPv6 " + info.DHCPv6Message, Address: address, MAC: mac,
+			Detail: strings.Join(parts, " "), Interface: iface, FirstSeen: at,
+			LastSeen: at, PCAPFile: pcapFile, Count: 1,
+		}, at)
+		return
+	}
+
+	kind := info.ICMPv6Type
+	address := info.SourceIP
+	mac := info.IPv6LinkMAC
+	if mac == "" {
+		mac = info.SourceMAC
+	}
+	detail := ""
+	switch info.ICMPv6Type {
+	case "NEIGHBOR SOLICITATION":
+		if info.IPv6Target != "" {
+			address = info.IPv6Target
+			detail = "target=" + info.IPv6Target
+		}
+		if info.SourceIP != "" {
+			if detail != "" {
+				detail += " "
+			}
+			detail += "source=" + info.SourceIP
+		}
+	case "NEIGHBOR ADVERTISEMENT":
+		address = info.IPv6Target
+		if address == "" {
+			address = info.SourceIP
+		}
+	case "ROUTER ADVERTISEMENT", "ROUTER SOLICITATION":
+		if address == "" {
+			address = "::"
+		}
+	case "REDIRECT":
+		address = info.IPv6Target
+	default:
+		return
+	}
+	if address == "" {
+		return
+	}
+	observeIPv6Record(storage.IPv6ObservationRecord{
+		Kind: kind, Address: address, MAC: mac, Detail: detail,
+		Interface: iface, FirstSeen: at, LastSeen: at, PCAPFile: pcapFile, Count: 1,
+	}, at)
+}
+
+func observeIPv6Record(record storage.IPv6ObservationRecord, at time.Time) {
+	key := record.Kind + "|" + record.Address + "|" + record.Interface
+	persist := false
+	liveNetwork.mu.Lock()
+	if previous, ok := liveNetwork.ipv6[key]; ok {
+		record.FirstSeen = previous.FirstSeen
+		record.Count = previous.Count + 1
+	} else if len(liveNetwork.ipv6) >= maxLiveDevices {
+		oldestKey := ""
+		var oldest time.Time
+		for currentKey, current := range liveNetwork.ipv6 {
+			if oldestKey == "" || current.LastSeen.Before(oldest) {
+				oldestKey, oldest = currentKey, current.LastSeen
+			}
+		}
+		delete(liveNetwork.ipv6, oldestKey)
+		delete(liveNetwork.ipv6Persisted, oldestKey)
+	}
+	if record.FirstSeen.IsZero() {
+		record.FirstSeen = at
+	}
+	record.LastSeen = at
+	liveNetwork.ipv6[key] = record
+	lastPersist := liveNetwork.ipv6Persisted[key]
+	if lastPersist.IsZero() || at.Sub(lastPersist) >= 2*time.Second {
+		liveNetwork.ipv6Persisted[key] = at
+		persist = true
+	}
+	liveNetwork.mu.Unlock()
+
+	if persist && globalIndexDB != nil {
+		if err := globalIndexDB.RecordIPv6Observation(record); err != nil {
+			logNetworkStoreError("IPv6 observation", err)
+		}
+	}
 }
 
 func dnsPendingKey(iface, clientIP, serverIP string, id uint16, domain, queryType string) string {
@@ -638,6 +760,32 @@ func networkARPRecords(limit int) []storage.ARPRecord {
 	}
 	liveNetwork.mu.RUnlock()
 	return sortedValues(items, limit, func(a, b storage.ARPRecord) bool { return a.LastSeen.After(b.LastSeen) })
+}
+
+func networkIPv6Records(limit int) []storage.IPv6ObservationRecord {
+	items := make(map[string]storage.IPv6ObservationRecord)
+	if globalIndexDB != nil {
+		rows, err := globalIndexDB.ListIPv6Observations(limit)
+		if err == nil {
+			for _, item := range rows {
+				items[item.Kind+"|"+item.Address+"|"+item.Interface] = item
+			}
+		}
+	}
+	liveNetwork.mu.RLock()
+	for key, item := range liveNetwork.ipv6 {
+		if previous, ok := items[key]; ok {
+			if item.FirstSeen.IsZero() || (!previous.FirstSeen.IsZero() && previous.FirstSeen.Before(item.FirstSeen)) {
+				item.FirstSeen = previous.FirstSeen
+			}
+			if item.Count < previous.Count {
+				item.Count = previous.Count
+			}
+		}
+		items[key] = item
+	}
+	liveNetwork.mu.RUnlock()
+	return sortedValues(items, limit, func(a, b storage.IPv6ObservationRecord) bool { return a.LastSeen.After(b.LastSeen) })
 }
 
 func networkConversationRecords(limit int) []storage.ConversationRecord {

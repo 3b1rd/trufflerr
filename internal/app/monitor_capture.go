@@ -48,6 +48,7 @@ package app
 
 import (
 	"encoding/binary"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -66,18 +67,20 @@ import (
 )
 
 var (
-	ifaceFlag    = flag.String("iface", "", "capture interface (default: saved setting or LCD chooser)")
-	modeFlag     = flag.String("mode", "auto", "capture interface type: auto, wifi, or ethernet")
-	channelsFlag = flag.String("channels", "1,6,11", "comma-separated 2.4GHz channel list to hop across")
-	dwellFlag    = flag.Duration("dwell", 300*time.Millisecond, "time to stay on each channel before hopping")
-	outFlag      = flag.String("out", "", "initial pcapng output path (default: pcapng/<timestamp>.pcapng)")
-	configFlag   = flag.String("config", "trufflerr.json", "persistent settings path (interface and capture preferences)")
-	dbFlag       = flag.String("db", "trufflerr.db", "sqlite index path (BSSID/SSID/vendor/RSSI history)")
-	dropFlag     = flag.String("drop", "ack,rts,cts,blockack,null", "kernel BPF: frame classes to drop (ack,rts,cts,blockack,null,all,none)")
-	minLenFlag   = flag.Int("minlen", 24, "kernel BPF: drop frames whose 802.11 part is shorter than N bytes (0 = off)")
-	lcdFlag      = flag.Bool("lcd", true, "drive the Waveshare 1.3inch LCD HAT menu if present (falls back to headless when SPI/GPIO is unavailable)")
-	ringFlag     = flag.Bool("ring", true, "capture via TPACKET_V3 mmap ring instead of per-packet recvfrom (set false if it misbehaves — see ring.go)")
-	versionFlag  = flag.Bool("version", false, "print version and exit")
+	ifaceFlag      = flag.String("iface", "", "capture interface (default: saved setting or LCD chooser)")
+	modeFlag       = flag.String("mode", "auto", "capture interface type: auto, wifi, or ethernet")
+	channelsFlag   = flag.String("channels", "1,6,11", "comma-separated 2.4GHz channel list to hop across")
+	dwellFlag      = flag.Duration("dwell", 300*time.Millisecond, "time to stay on each channel before hopping")
+	outFlag        = flag.String("out", "", "initial pcapng output path (default: pcapng/<timestamp>.pcapng)")
+	configFlag     = flag.String("config", "trufflerr.json", "persistent settings path (interface and capture preferences)")
+	dbFlag         = flag.String("db", "trufflerr.db", "sqlite index path (BSSID/SSID/vendor/RSSI history)")
+	dropFlag       = flag.String("drop", "ack,rts,cts,blockack,null", "kernel BPF: frame classes to drop (ack,rts,cts,blockack,null,all,none)")
+	minLenFlag     = flag.Int("minlen", 24, "kernel BPF: drop frames whose 802.11 part is shorter than N bytes (0 = off)")
+	lcdFlag        = flag.Bool("lcd", true, "drive the Waveshare 1.3inch LCD HAT menu if present (falls back to headless when SPI/GPIO is unavailable)")
+	ringFlag       = flag.Bool("ring", true, "capture via TPACKET_V3 mmap ring instead of per-packet recvfrom (set false if it misbehaves — see ring.go)")
+	maxFileMiBFlag = flag.Int("max-file-mib", 128, "maximum size of each PCAPNG segment in MiB (0 disables splitting)")
+	minFreeMiBFlag = flag.Int("min-free-mib", 256, "minimum free disk space in MiB before capture pauses (0 disables the guard)")
+	versionFlag    = flag.Bool("version", false, "print version and exit")
 )
 
 // currentChannel is updated by the hopper goroutine and read (best
@@ -105,11 +108,16 @@ func Run() {
 		fmt.Printf("trufflerr %s\n", releaseVersion)
 		return
 	}
+	if *maxFileMiBFlag < 0 || *minFreeMiBFlag < 0 {
+		log.Fatal("-max-file-mib and -min-free-mib must be zero or greater")
+	}
+	configureCaptureStorage(int64(*maxFileMiBFlag)*1024*1024, uint64(*minFreeMiBFlag)*1024*1024)
+	resetCaptureDiagnostics()
 
 	settings, err := loadSettings(*configFlag)
 	if err != nil {
 		log.Printf("settings unavailable; using defaults: %v", err)
-		settings = &settingsStore{path: *configFlag, data: AppSettings{SplashEnabled: true}}
+		settings = &settingsStore{path: *configFlag, data: AppSettings{SplashEnabled: true, Brightness: lcdBrightnessMax}}
 	}
 	// Startup screens are rendered before the main controller exists.
 	// Apply persisted appearance settings before opening the LCD.
@@ -170,9 +178,10 @@ func Run() {
 		log.Fatalf("no capture interfaces found for mode %q", mode)
 	}
 	iface := *ifaceFlag
+	var startupLCD *startupLCDSession
 	if iface != "" {
 		if *lcdFlag && settings.data.SplashEnabled {
-			if err := showStartupSplashOnLCD(settings.data.Rotation); err != nil {
+			if err := showStartupSplashOnLCD(settings.data.Rotation, settings.data.Brightness); err != nil {
 				log.Printf("startup splash unavailable: %v", err)
 			}
 		}
@@ -183,12 +192,12 @@ func Run() {
 		}
 		log.Printf("interface selector skipped for this service restart; using %s", iface)
 		if *lcdFlag && settings.data.SplashEnabled {
-			if err := showStartupSplashOnLCD(settings.data.Rotation); err != nil {
+			if err := showStartupSplashOnLCD(settings.data.Rotation, settings.data.Brightness); err != nil {
 				log.Printf("startup splash unavailable: %v", err)
 			}
 		}
 	} else {
-		iface, err = chooseInterfaceAtStartup(ifaces, settings.data.Interface, *lcdFlag, settings.data.Rotation, settings.data.SplashEnabled)
+		iface, startupLCD, err = chooseInterfaceAtStartup(ifaces, settings.data.Interface, *lcdFlag, settings.data.Rotation, settings.data.SplashEnabled, settings.data.Brightness)
 		if err != nil {
 			log.Fatalf("interface selection: %v", err)
 		}
@@ -237,9 +246,13 @@ func Run() {
 	// handling path. The vendor index is flushed after Close so the
 	// by-vendor/ entries pick up the file's final size.
 	sigCh := make(chan os.Signal, 1)
+	maintenanceStop := make(chan struct{})
+	maintenanceDone := make(chan struct{})
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sigCh
+		close(maintenanceStop)
+		<-maintenanceDone
 		showLCDMessage("Saving...")
 		captureRunning.Store(false)
 		path, n, closeErr := closeCaptureFile()
@@ -264,6 +277,7 @@ func Run() {
 	ctl := newController(iface, channels, *dwellFlag, filterCfg)
 	ctl.SetInterfaceKind(selected.Kind)
 	ctl.SetRotation(settings.data.Rotation)
+	ctl.SetBrightness(settings.data.Brightness)
 	ctl.SetSplashEnabled(settings.data.SplashEnabled)
 	ctl.SetInvertColors(settings.data.InvertColors)
 	if settings.data.Theme != "" {
@@ -285,13 +299,19 @@ func Run() {
 		go ctl.hopLoop()
 	}
 	go func() {
+		defer close(maintenanceDone)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
-			if err := flushCapture(); err != nil {
-				log.Printf("periodic pcap flush: %v", err)
+		for {
+			select {
+			case <-maintenanceStop:
+				return
+			case <-ticker.C:
+				if err := flushCapture(); err != nil {
+					log.Printf("periodic pcap flush: %v", err)
+				}
+				flushNetworkIntelligence()
 			}
-			flushNetworkIntelligence()
 		}
 	}()
 
@@ -340,12 +360,13 @@ func Run() {
 	}
 
 	if *lcdFlag {
-		if err := startLCD(ctl); err != nil {
+		if err := startLCD(ctl, startupLCD); err != nil {
 			log.Printf("LCD UI disabled: %v", err)
 		} else {
 			fmt.Println("LCD UI running (pass -lcd=0 to disable)")
 		}
 	}
+	captureStorageTicker(ctl, maintenanceStop)
 
 	if *ringFlag {
 		ring, err := setupRing(fd)
@@ -353,6 +374,7 @@ func Run() {
 			log.Fatalf("TPACKET_V3 ring setup: %v (pass -ring=0 to fall back to per-packet recvfrom)", err)
 		}
 		defer ring.Close()
+		packetSocketStatsTicker(fd, true, maintenanceStop)
 		fmt.Println("packet ring ready (capture starts only after user confirmation)")
 		for {
 			frame, err := ring.NextFrame()
@@ -360,6 +382,7 @@ func Run() {
 				log.Printf("ring read: %v", err)
 				continue
 			}
+			noteFrameReceived()
 			if selected.Kind == interfaceKindEthernet {
 				handleEthernetFrame(frame)
 			} else {
@@ -368,6 +391,7 @@ func Run() {
 		}
 	}
 
+	packetSocketStatsTicker(fd, false, maintenanceStop)
 	fmt.Println("packet receiver ready (capture starts only after user confirmation)")
 	buf := make([]byte, 65536)
 	for {
@@ -376,6 +400,7 @@ func Run() {
 			log.Printf("recvfrom: %v", err)
 			continue
 		}
+		noteFrameReceived()
 		if selected.Kind == interfaceKindEthernet {
 			handleEthernetFrame(buf[:n])
 		} else {
@@ -477,16 +502,20 @@ func parseChannels(s string) ([]int, error) {
 // function is already narrowed by the kernel BPF filter, see
 // bpf_filter.go; -drop=none -minlen=0 restores record-everything.)
 func handleFrame(frame []byte) {
-	frameMu.RLock()
-	defer frameMu.RUnlock()
+	frameMu.Lock()
+	defer frameMu.Unlock()
 	if !captureRunning.Load() || pcapWriter == nil {
-		return // paused or file saved: drop frames still queued in the ring
+		return
 	}
 	recorded := false
-	if err := pcapWriter.WritePacket(time.Now(), frame); err != nil {
+	if err := writeCapturePacketLocked(frame); err != nil {
+		if errors.Is(err, errCaptureStorageLow) {
+			captureRunning.Store(false)
+		} else {
+			noteCaptureWriteError()
+		}
 		log.Printf("pcap write: %v", err)
 	} else {
-		atomic.AddUint64(&packetsWritten, 1)
 		recorded = true
 	}
 
@@ -532,16 +561,20 @@ func enablePacketPromiscuous(fd, ifindex int) error {
 // best-effort L2/L3/L4 decoding for the LCD. Raw capture is never filtered by
 // the decoder; protocol filters affect only the analyzer view.
 func handleEthernetFrame(frame []byte) {
-	frameMu.RLock()
-	defer frameMu.RUnlock()
+	frameMu.Lock()
+	defer frameMu.Unlock()
 	if !captureRunning.Load() || pcapWriter == nil {
 		return
 	}
-	if err := pcapWriter.WritePacket(time.Now(), frame); err != nil {
+	if err := writeCapturePacketLocked(frame); err != nil {
+		if errors.Is(err, errCaptureStorageLow) {
+			captureRunning.Store(false)
+		} else {
+			noteCaptureWriteError()
+		}
 		log.Printf("pcap write: %v", err)
 		return
 	}
-	atomic.AddUint64(&packetsWritten, 1)
 	info := observeCapturedEthernetFrame(frame)
 	observeNetworkPacket(info, activeCaptureInterface, capturePath)
 }

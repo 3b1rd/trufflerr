@@ -43,6 +43,7 @@ type PcapNGWriter struct {
 	f        *os.File
 	w        *bufio.Writer
 	linkType uint16
+	size     int64
 }
 
 // NewPcapNGWriter creates path, writes the Section Header Block and
@@ -133,8 +134,18 @@ func (pw *PcapNGWriter) writeBlock(blockType uint32, body []byte) error {
 	}
 	var trailer [4]byte
 	binary.LittleEndian.PutUint32(trailer[:], totalLen)
-	_, err := pw.w.Write(trailer[:])
-	return err
+	if _, err := pw.w.Write(trailer[:]); err != nil {
+		return err
+	}
+	pw.size += int64(totalLen)
+	return nil
+}
+
+func (pw *PcapNGWriter) Size() int64 {
+	if pw == nil {
+		return 0
+	}
+	return pw.size
 }
 
 // Flush flushes buffered data to disk without closing the file —

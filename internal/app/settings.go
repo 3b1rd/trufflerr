@@ -16,6 +16,7 @@ type AppSettings struct {
 	Channels                  []int        `json:"channels,omitempty"`
 	DwellMS                   int          `json:"dwell_ms,omitempty"`
 	Filter                    FilterConfig `json:"filter"`
+	Brightness                int          `json:"brightness,omitempty"`
 	Theme                     string       `json:"theme,omitempty"`
 	InvertColors              bool         `json:"invert_colors,omitempty"`
 	Rotation                  int          `json:"rotation,omitempty"`
@@ -31,7 +32,7 @@ type settingsStore struct {
 }
 
 func loadSettings(path string) (*settingsStore, error) {
-	s := &settingsStore{path: path, data: AppSettings{SplashEnabled: true}}
+	s := &settingsStore{path: path, data: AppSettings{SplashEnabled: true, Brightness: lcdBrightnessMax}}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -41,6 +42,11 @@ func loadSettings(path string) (*settingsStore, error) {
 	}
 	if err := json.Unmarshal(b, &s.data); err != nil {
 		return nil, fmt.Errorf("parse settings %s: %w", path, err)
+	}
+	if s.data.Brightness == 0 {
+		s.data.Brightness = lcdBrightnessMax
+	} else {
+		s.data.Brightness = normalizeBrightness(s.data.Brightness)
 	}
 	s.loaded = true
 	return s, nil
@@ -112,6 +118,16 @@ func normalizeRotation(degrees int) int {
 	default:
 		return 0
 	}
+}
+
+func normalizeBrightness(percent int) int {
+	if percent < lcdBrightnessMin {
+		return lcdBrightnessMin
+	}
+	if percent > lcdBrightnessMax {
+		return lcdBrightnessMax
+	}
+	return percent / lcdBrightnessStep * lcdBrightnessStep
 }
 
 func normalizeInterfaceKind(kind string) string {
