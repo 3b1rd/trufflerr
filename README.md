@@ -1,6 +1,10 @@
 # Trufflerr
 
 <p align="center">
+  <img src="assets/trufflerr-logo.jpg" alt="Trufflerr project logo: Go Gopher with a yellow megaphone" width="360">
+</p>
+
+<p align="center">
   <strong>A compact, button-driven passive Wi-Fi and Ethernet packet capture appliance for Linux and Raspberry Pi.</strong>
 </p>
 
