@@ -38,7 +38,7 @@ Trufflerr turns a small Linux device into a self-contained, passively operated p
 - **[Network Intelligence](https://github.com/3b1rd/trufflerr/wiki/Network-Intelligence)** — DHCP, DNS, ARP, device discovery, and connection analysis.
 - **[Project Wiki](https://github.com/3b1rd/trufflerr/wiki)** — setup, build, and network-analysis documentation.
 
-## Requirements
+## Hardware Requirements & Wi-Fi Adapter Selection
 
 - Linux.
 - Go 1.27.4 or newer for building from source.
@@ -48,6 +48,35 @@ Trufflerr turns a small Linux device into a self-contained, passively operated p
 - Root privileges for raw packet capture, Wi-Fi monitor-mode setup, and LCD GPIO/SPI access.
 
 Trufflerr starts in an idle state. It does not begin recording until capture is explicitly started by the operator. Ethernet visibility is limited by the network topology; observing other hosts' switched unicast traffic generally requires a configured SPAN/mirror port or an authorized network TAP.
+
+### Wi-Fi adapter selection
+
+Trufflerr does not use a fixed chipset whitelist. It discovers wireless interfaces through Linux sysfs (`/sys/class/net/<interface>/phy80211`) and reads the driver name when available. A compatible adapter must be exposed by the Linux wireless stack and its driver must support **monitor mode**.
+
+- A USB Wi-Fi adapter is preferred for the automatic startup selection when one is available.
+- If no USB Wi-Fi adapter is found, Trufflerr falls back to another discovered Wi-Fi interface, including an onboard radio when supported.
+- A previously saved Wi-Fi selection is retained as the startup default.
+- Ethernet interfaces are also listed, but an automatically selected Wi-Fi interface takes priority when Wi-Fi is available.
+- The LCD selector lets you choose an interface manually. `-mode=wifi` restricts discovery to Wi-Fi; `-mode=ethernet` restricts it to Ethernet. `-iface=wlan1` selects a specific interface and skips the startup selector.
+
+Before choosing an adapter, check that its Linux driver advertises monitor mode (for example, inspect `iw list` under **Supported interface modes**). USB connectivity alone does not guarantee monitor-mode support. Actual channel and band support also depend on the adapter and driver.
+
+## LCD HAT key mapping
+
+The supported Waveshare 1.3-inch LCD HAT uses active-low buttons connected through the Raspberry Pi BCM GPIO lines:
+
+| HAT control | BCM GPIO | Action |
+|---|---:|---|
+| UP | 6 | Move selection up; auto-repeat while held |
+| DOWN | 19 | Move selection down; auto-repeat while held |
+| LEFT | 5 | Go back; decrease an adjustable setting |
+| RIGHT | 26 | Open/confirm; increase an adjustable setting |
+| Center / PRESS | 13 | Open or confirm the selected item |
+| KEY1 | 21 | Start a new capture, or toggle capture run/pause when a file is open |
+| KEY2 | 20 | Reserved; no action is assigned in this release |
+| KEY3 | 16 | Double-press within three seconds to restart Trufflerr |
+
+On the startup interface selector, UP/DOWN change the highlighted interface; RIGHT, Center/PRESS, or KEY1 confirms it. Directional joystick inputs are remapped to follow the selected LCD rotation (0°, 90°, 180°, or 270°). The center button and KEY1/KEY2/KEY3 keep their physical functions regardless of screen rotation.
 
 ## Architecture
 
@@ -78,35 +107,6 @@ The **Network** menu provides a shared interface filter and groups its passive t
 The embedded OUI lookup is based on MA-L (24-bit) assignments from the Wireshark `manuf` data. Randomized or locally administered MAC addresses do not resolve to a vendor. DHCPv6 is not decoded in this release. DNS-over-HTTPS and DNS-over-TLS payloads are not decoded. Visibility is limited to packets received by the selected interface; a switched Ethernet network may require a configured SPAN/mirror port or network TAP to expose other hosts' unicast traffic.
 
 Network filters affect only the LCD views and indexed summaries. They never discard packets from the PCAPNG file. Indexed device, DHCP, DNS, ARP, and conversation summaries are periodically pruned to the latest 5,000 records per category; original PCAPNG files are not affected. Trufflerr does not perform active network scans, spoofing, or packet injection.
-
-## Choosing a Wi-Fi adapter
-
-Trufflerr does not use a fixed chipset whitelist. It discovers wireless interfaces through Linux sysfs (`/sys/class/net/<interface>/phy80211`) and reads the driver name when available. A compatible adapter must be exposed by the Linux wireless stack and its driver must support **monitor mode**.
-
-- A USB Wi-Fi adapter is preferred for the automatic startup selection when one is available.
-- If no USB Wi-Fi adapter is found, Trufflerr falls back to another discovered Wi-Fi interface, including an onboard radio when supported.
-- A previously saved Wi-Fi selection is retained as the startup default.
-- Ethernet interfaces are also listed, but an automatically selected Wi-Fi interface takes priority when Wi-Fi is available.
-- The LCD selector lets you choose an interface manually. `-mode=wifi` restricts discovery to Wi-Fi; `-mode=ethernet` restricts it to Ethernet. `-iface=wlan1` selects a specific interface and skips the startup selector.
-
-Before choosing an adapter, check that its Linux driver advertises monitor mode (for example, inspect `iw list` under **Supported interface modes**). USB connectivity alone does not guarantee monitor-mode support. Actual channel and band support also depend on the adapter and driver.
-
-## LCD HAT key mapping
-
-The supported Waveshare 1.3-inch LCD HAT uses active-low buttons connected through the Raspberry Pi BCM GPIO lines:
-
-| HAT control | BCM GPIO | Action |
-|---|---:|---|
-| UP | 6 | Move selection up; auto-repeat while held |
-| DOWN | 19 | Move selection down; auto-repeat while held |
-| LEFT | 5 | Go back; decrease an adjustable setting |
-| RIGHT | 26 | Open/confirm; increase an adjustable setting |
-| Center / PRESS | 13 | Open or confirm the selected item |
-| KEY1 | 21 | Start a new capture, or toggle capture run/pause when a file is open |
-| KEY2 | 20 | Reserved; no action is assigned in this release |
-| KEY3 | 16 | Double-press within three seconds to restart Trufflerr |
-
-On the startup interface selector, UP/DOWN change the highlighted interface; RIGHT, Center/PRESS, or KEY1 confirms it. Directional joystick inputs are remapped to follow the selected LCD rotation (0°, 90°, 180°, or 270°). The center button and KEY1/KEY2/KEY3 keep their physical functions regardless of screen rotation.
 
 ## Project details
 
