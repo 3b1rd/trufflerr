@@ -38,7 +38,7 @@ Trufflerr turns a small Linux device into a self-contained, passively operated p
 - **[Network Intelligence](https://github.com/3b1rd/trufflerr/wiki/Network-Intelligence)** — DHCP, DNS, ARP, device discovery, and connection analysis.
 - **[Project Wiki](https://github.com/3b1rd/trufflerr/wiki)** — setup, build, and network-analysis documentation.
 
-## Hardware Requirements & Wi-Fi Adapter Selection
+## Hardware Requirements
 
 - Linux.
 - Go 1.27.4 or newer for building from source.
