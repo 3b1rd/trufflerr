@@ -10,28 +10,48 @@ import (
 	"time"
 )
 
-// PacketInfo is a best-effort decode of a captured 802.11 frame. Raw frames
-// are always written to PCAPNG independently of this parser; encrypted or
-// unsupported payloads are simply reported as DATA/ENCRYPTED.
+// PacketInfo is a best-effort decode of a captured Wi-Fi or Ethernet frame.
+// Raw frames are always written to PCAPNG independently of this parser;
+// encrypted or unsupported payloads are never altered or discarded.
 type PacketInfo struct {
-	At           time.Time
-	Length       int
-	RSSI         int8
-	HasRSSI      bool
-	Channel      int
-	VLANID       uint16
-	HasVLAN      bool
-	Frame        string
-	Protocol     string
-	SourceMAC    string
-	DestMAC      string
-	SourceIP     string
-	DestIP       string
-	SourcePort   uint16
-	DestPort     uint16
-	HasPorts     bool
-	HexPreview   string
-	ASCIIPreview string
+	At                time.Time
+	Length            int
+	RSSI              int8
+	HasRSSI           bool
+	Channel           int
+	VLANID            uint16
+	HasVLAN           bool
+	Frame             string
+	Protocol          string
+	SourceMAC         string
+	DestMAC           string
+	SourceIP          string
+	DestIP            string
+	SourcePort        uint16
+	DestPort          uint16
+	HasPorts          bool
+	TransportProtocol string
+	TCPFlags          uint8
+	DNSID             uint16
+	DNSDomain         string
+	DNSQueryType      string
+	DNSIsResponse     bool
+	DNSResponseCode   string
+	DNSAnswers        []string
+	DHCPMessage       string
+	DHCPClientMAC     string
+	DHCPClientIP      string
+	DHCPRequestedIP   string
+	DHCPServerIP      string
+	DHCPHostname      string
+	DHCPLeaseSeconds  uint32
+	ARPOperation      string
+	ARPSenderIP       string
+	ARPTargetIP       string
+	ARPSenderMAC      string
+	ARPTargetMAC      string
+	HexPreview        string
+	ASCIIPreview      string
 }
 
 type packetLedger struct {
@@ -86,12 +106,22 @@ func protocolMatches(filter, protocol string) bool {
 	}
 }
 
+func packetMatchesFilter(filter string, p PacketInfo) bool {
+	if filter == "TCP" && p.TransportProtocol != "" {
+		return p.TransportProtocol == "TCP"
+	}
+	if filter == "UDP" && p.TransportProtocol != "" {
+		return p.TransportProtocol == "UDP"
+	}
+	return protocolMatches(filter, p.Protocol)
+}
+
 func (l *packetLedger) add(p PacketInfo) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.counts["ALL"]++
 	for _, filter := range protocolFilters[1:] {
-		if protocolMatches(filter, p.Protocol) {
+		if packetMatchesFilter(filter, p) {
 			l.counts[filter]++
 		}
 	}
@@ -102,7 +132,7 @@ func (l *packetLedger) add(p PacketInfo) {
 		l.history = l.history[:32]
 	}
 	for _, filter := range protocolFilters[1:] {
-		if protocolMatches(filter, p.Protocol) {
+		if packetMatchesFilter(filter, p) {
 			l.latest[filter] = p
 		}
 	}
@@ -130,7 +160,7 @@ func recentPackets(filter string, limit int) []PacketInfo {
 	packets := make([]PacketInfo, 0, limit)
 	for i := len(livePacketLedger.history) - 1; i >= 0 && len(packets) < limit; i-- {
 		p := livePacketLedger.history[i]
-		if protocolMatches(filter, p.Protocol) {
+		if packetMatchesFilter(filter, p) {
 			packets = append(packets, p)
 		}
 	}
@@ -147,8 +177,10 @@ func resetPacketLedger() {
 
 // observeCapturedFrame is called after the raw frame has been written to the
 // active PCAPNG file. Its result is for the LCD only and never filters capture.
-func observeCapturedFrame(frame []byte, radiotapLen int, rssi int8, hasRSSI bool, channel int) {
-	livePacketLedger.add(decodePacketInfo(frame, radiotapLen, rssi, hasRSSI, channel))
+func observeCapturedFrame(frame []byte, radiotapLen int, rssi int8, hasRSSI bool, channel int) PacketInfo {
+	info := decodePacketInfo(frame, radiotapLen, rssi, hasRSSI, channel)
+	livePacketLedger.add(info)
+	return info
 }
 
 func observeCapturedEthernetFrame(frame []byte) PacketInfo {
@@ -240,8 +272,22 @@ func decodeARP(p *PacketInfo, arp []byte) {
 		binary.BigEndian.Uint16(arp[2:4]) != 0x0800 || arp[4] != 6 || arp[5] != 4 {
 		return
 	}
-	p.SourceIP = net.IP(arp[14:18]).String()
-	p.DestIP = net.IP(arp[24:28]).String()
+	p.ARPSenderMAC = formatMACBytes(arp[8:14])
+	p.ARPSenderIP = net.IP(arp[14:18]).String()
+	p.ARPTargetMAC = formatMACBytes(arp[18:24])
+	p.ARPTargetIP = net.IP(arp[24:28]).String()
+	p.SourceMAC = p.ARPSenderMAC
+	p.DestMAC = p.ARPTargetMAC
+	p.SourceIP = p.ARPSenderIP
+	p.DestIP = p.ARPTargetIP
+	switch binary.BigEndian.Uint16(arp[6:8]) {
+	case 1:
+		p.ARPOperation = "REQUEST"
+	case 2:
+		p.ARPOperation = "REPLY"
+	default:
+		p.ARPOperation = "OTHER"
+	}
 }
 
 func decodePacketInfo(frame []byte, radiotapLen int, rssi int8, hasRSSI bool, channel int) PacketInfo {
@@ -371,7 +417,7 @@ func decodeDataFrame(p *PacketInfo, d []byte, fc uint16, subtype uint16) {
 	case 0x86dd:
 		decodeIPv6(p, payload)
 	case 0x0806:
-		p.Protocol = "ARP"
+		decodeARP(p, payload)
 	case 0x888e:
 		p.Protocol = "EAPOL"
 	default:
@@ -453,30 +499,54 @@ func decodeTransport(p *PacketInfo, nextHeader byte, payload []byte) {
 	switch nextHeader {
 	case 6: // TCP
 		p.Protocol = "TCP"
+		p.TransportProtocol = "TCP"
 		if len(payload) < 20 {
 			return
 		}
 		p.SourcePort = binary.BigEndian.Uint16(payload[0:2])
 		p.DestPort = binary.BigEndian.Uint16(payload[2:4])
 		p.HasPorts = true
-		if p.SourcePort == 80 || p.SourcePort == 8080 || p.DestPort == 80 || p.DestPort == 8080 {
+		p.TCPFlags = payload[13]
+		headerLen := int(payload[12]>>4) * 4
+		if headerLen < 20 || headerLen > len(payload) {
+			return
+		}
+		application := payload[headerLen:]
+		switch {
+		case p.SourcePort == 80 || p.SourcePort == 8080 || p.DestPort == 80 || p.DestPort == 8080:
 			p.Protocol = "HTTP"
-		} else if p.SourcePort == 443 || p.DestPort == 443 {
+		case p.SourcePort == 443 || p.DestPort == 443:
 			p.Protocol = "TLS"
+		case p.SourcePort == 53 || p.DestPort == 53:
+			p.Protocol = "DNS"
+			if len(application) >= 2 {
+				length := int(binary.BigEndian.Uint16(application[:2]))
+				if length > 0 && length <= len(application)-2 {
+					decodeDNS(p, application[2:2+length])
+				}
+			}
 		}
 	case 17: // UDP
 		p.Protocol = "UDP"
+		p.TransportProtocol = "UDP"
 		if len(payload) < 8 {
 			return
 		}
 		p.SourcePort = binary.BigEndian.Uint16(payload[0:2])
 		p.DestPort = binary.BigEndian.Uint16(payload[2:4])
 		p.HasPorts = true
+		udpLength := int(binary.BigEndian.Uint16(payload[4:6]))
+		application := payload[8:]
+		if udpLength >= 8 && udpLength-8 < len(application) {
+			application = application[:udpLength-8]
+		}
 		switch {
-		case p.SourcePort == 53 || p.DestPort == 53 || p.SourcePort == 5353 || p.DestPort == 5353 || p.SourcePort == 5355 || p.DestPort == 5355:
+		case isDNSPort(p.SourcePort) || isDNSPort(p.DestPort):
 			p.Protocol = "DNS"
-		case p.SourcePort == 67 || p.DestPort == 67 || p.SourcePort == 68 || p.DestPort == 68:
+			decodeDNS(p, application)
+		case isDHCPPort(p.SourcePort) || isDHCPPort(p.DestPort):
 			p.Protocol = "DHCP"
+			decodeDHCP(p, application)
 		case p.SourcePort == 123 || p.DestPort == 123:
 			p.Protocol = "NTP"
 		}
@@ -485,6 +555,14 @@ func decodeTransport(p *PacketInfo, nextHeader byte, payload []byte) {
 	case 58:
 		p.Protocol = "ICMPv6"
 	}
+}
+
+func isDNSPort(port uint16) bool {
+	return port == 53 || port == 5353 || port == 5355
+}
+
+func isDHCPPort(port uint16) bool {
+	return port == 67 || port == 68
 }
 
 func packetPorts(p PacketInfo) string {
@@ -551,6 +629,7 @@ func resetNetworkOverview() {
 	liveEthernetOverview.latest = PacketInfo{}
 	liveEthernetOverview.haveLatest = false
 	liveEthernetOverview.mu.Unlock()
+	resetNetworkIntelligence()
 }
 
 var liveEthernetOverview = struct {

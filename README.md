@@ -14,7 +14,7 @@
   <img alt="Target" src="https://img.shields.io/badge/target-ARMv6-success">
   <img alt="Capture" src="https://img.shields.io/badge/capture-Wi--Fi%20%2B%20Ethernet-blue">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Release" src="https://img.shields.io/badge/release-0.0.0.3-orange">
+  <img alt="Release" src="https://img.shields.io/badge/release-0.0.0.4-orange">
 </p>
 
 Trufflerr turns a small Linux device into a self-contained, passively operated packet-capture appliance. It supports 802.11 monitor-mode capture from compatible Wi-Fi adapters and Ethernet frame capture from wired network interfaces. Captures are saved as PCAPNG and managed through a compact LCD interface with joystick and hardware-button controls.
@@ -24,9 +24,10 @@ Trufflerr turns a small Linux device into a self-contained, passively operated p
 - Wi-Fi monitor-mode capture with radiotap and channel hopping.
 - Ethernet capture through Linux `AF_PACKET` sockets.
 - Live packet analyzer with protocol filters, packet details, and HEX/ASCII preview.
-- Network overview and observed-device metadata stored in SQLite.
+- Network Intelligence: DHCPv4, DNS, ARP monitoring, device discovery, OUI vendor lookup, and TCP/UDP conversations.
+- Persistent network observations and per-interface history stored in SQLite.
 - PCAPNG file manager, exports, and compact timestamp/interface-based filenames.
-- Rotatable LCD, orientation-aware joystick controls, color themes, and optional startup splash.
+- Rotatable LCD, orientation-aware joystick controls, selectable color themes with optional inversion, and optional startup splash.
 - systemd service support and standalone application restart.
 - Raspberry Pi Zero / ARMv6 cross-compilation support.
 
@@ -34,7 +35,8 @@ Trufflerr turns a small Linux device into a self-contained, passively operated p
 
 - **[Install on a Raspberry Pi with one command](https://github.com/3b1rd/trufflerr/wiki/Installation)** — installs Go, builds Trufflerr on the device, installs the systemd service, and starts it.
 - **[Build for Raspberry Pi ARMv6](https://github.com/3b1rd/trufflerr/wiki/Build-for-Raspberry-Pi-ARMv6)** — cross-compile on another Linux computer and transfer the binary to the Pi.
-- **[Project Wiki](https://github.com/3b1rd/trufflerr/wiki)** — setup and build documentation.
+- **[Network Intelligence](https://github.com/3b1rd/trufflerr/wiki/Network-Intelligence)** — DHCP, DNS, ARP, device discovery, and connection analysis.
+- **[Project Wiki](https://github.com/3b1rd/trufflerr/wiki)** — setup, build, and network-analysis documentation.
 
 ## Requirements
 
@@ -53,16 +55,29 @@ Trufflerr is a small Go application organized around the device UI, packet-captu
 
 ```text
 cmd/trufflerr/       Application entry point
-internal/app/        Capture setup, packet handling, PCAPNG, LCD UI, GPIO, settings
-internal/storage/    Capture directories, SQLite index, and vendor/OUI data
+internal/app/        Capture runtime, protocol decoding, network intelligence, PCAPNG, LCD UI, GPIO, settings
+internal/storage/    Capture directories, SQLite records, vendor indexes, and OUI data
 deploy/              On-device installer and systemd service files
 assets/              Project artwork used by the README
 wiki/                Installation and ARMv6 build documentation
 ```
 
-`cmd/trufflerr` delegates to `internal/app`. The application discovers network interfaces, configures Wi-Fi monitor mode when needed, opens a Linux packet socket, and routes received frames through the Wi-Fi or Ethernet parser. Captures are written as PCAPNG; the LCD interface controls recording and exposes packet and network summaries. `internal/storage` maintains the device/vendor index and storage layout.
+`cmd/trufflerr` delegates to `internal/app`. The application discovers network interfaces, configures Wi-Fi monitor mode when needed, opens a Linux packet socket, and routes received frames through the Wi-Fi or Ethernet parser. Raw frames are written to PCAPNG before best-effort inspection. The network-intelligence layer derives device, DHCP, DNS, ARP, and connection summaries from those frames and persists indexed metadata through `internal/storage` without filtering or rewriting the capture.
 
-Wi-Fi capture uses radiotap/802.11 frames and can hop across the configured channels. Ethernet capture uses ordinary Ethernet frames and supports best-effort Ethernet II, VLAN, ARP, IPv4/IPv6, TCP/UDP, and selected control-protocol decoding. Protocol labels are for inspection; the recorded PCAPNG retains the captured frame data.
+Wi-Fi capture uses radiotap/802.11 frames and can hop across configured channels. Ethernet capture uses ordinary Ethernet frames and supports Ethernet II, stacked VLAN tags, ARP, IPv4/IPv6, TCP/UDP, DHCPv4, DNS, and selected control protocols. `internal/app/protocol_decode.go` handles bounded protocol parsing, `internal/app/network_intel.go` correlates live observations, and `internal/storage/network_records.go` stores searchable records in SQLite. The LCD exposes the results under **Network**.
+
+## Network Intelligence
+
+The **Network** menu provides a shared interface filter and groups its passive tools into compact folders:
+
+- **Overview** and **Devices** — the compact Devices list shows MAC addresses only. Select a device to inspect its IP address, OUI vendor, DHCP hostname when available, interface, observation count, and first/last seen times. Devices first observed in the current capture session show a `NEW` status in their details for one minute.
+- **IP & Ethernet** — groups **DHCP**, **DNS**, and **ARP**. DHCP shows DHCPv4 Discover, Offer, Request, ACK, client MAC, assigned/current IP, separately shown requested IP, server, hostname, and lease duration. DNS shows queries and responses on UDP 53, mDNS 5353, LLMNR 5355, and complete length-prefixed DNS messages visible in TCP port 53 segments. ARP shows observed IPv4-to-MAC mappings and flags changed mappings for review.
+- **Traffic** — **Connections** shows TCP/UDP endpoint pairs with packet and byte totals in both directions. TCP state is inferred from observed flags and is not a full connection tracker or stream reassembly engine.
+- **Radio** — selects the capture interface and configures Wi-Fi channel hopping where supported.
+
+The embedded OUI lookup is based on MA-L (24-bit) assignments from the Wireshark `manuf` data. Randomized or locally administered MAC addresses do not resolve to a vendor. DHCPv6 is not decoded in this release. DNS-over-HTTPS and DNS-over-TLS payloads are not decoded. Visibility is limited to packets received by the selected interface; a switched Ethernet network may require a configured SPAN/mirror port or network TAP to expose other hosts' unicast traffic.
+
+Network filters affect only the LCD views and indexed summaries. They never discard packets from the PCAPNG file. Indexed device, DHCP, DNS, ARP, and conversation summaries are periodically pruned to the latest 5,000 records per category; original PCAPNG files are not affected. Trufflerr does not perform active network scans, spoofing, or packet injection.
 
 ## Choosing a Wi-Fi adapter
 
@@ -95,7 +110,7 @@ On the startup interface selector, UP/DOWN change the highlighted interface; RIG
 
 ## Project details
 
-**Version:** `0.0.0.3`  
+**Version:** `0.0.0.4`  
 **Author:** 3b1rd  
 **License:** MIT
 

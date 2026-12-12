@@ -2,9 +2,8 @@
 // binary (separate package/build, run with `go run`, not built into
 // the ARM cross-compile).
 //
-// Run this on a machine with normal internet access (your Fedora
-// box — not the Pi, and not any sandboxed environment that can't
-// reach the open web) to regenerate internal/storage/oui_data.tsv from Wireshark's
+// Run this on a development machine with internet access to regenerate
+// internal/storage/oui_data.tsv from Wireshark's
 // manuf database, which is a curated, actively-maintained OUI→vendor
 // mapping pulled from the IEEE registry:
 //

@@ -43,11 +43,9 @@
 // filter replaces it atomically, so the LCD UI can call attachFilter
 // again with a new FilterConfig while capturing, no restart needed.
 //
-// NOTE: written without a Go toolchain in the authoring sandbox.
-// bpf_filter_test.go contains a tiny BPF interpreter and checks the
-// generated program against synthetic frames; run `go test` once on
-// the dev machine before trusting it. The only x/sys symbols used are
-// unix.SockFilter, unix.SockFprog and unix.SetsockoptSockFprog.
+// bpf_filter_test.go contains a small BPF interpreter that checks the
+// generated program against synthetic frames. The filter uses the
+// unix.SockFilter, unix.SockFprog, and SetsockoptSockFprog APIs.
 package app
 
 import (

@@ -61,19 +61,22 @@ type menuPage struct {
 }
 
 type ui struct {
-	ctl              *Controller
-	title            string
-	items            []*menuItem
-	pages            []menuPage
-	sel, top         int
-	notice           string
-	noticeAt         time.Time
-	storageStatsAt   time.Time
-	storageFileCount int
-	storageBytes     int64
-	storageStatsOK   bool
-	filterMode       string
-	key3RestartAt    time.Time
+	ctl                    *Controller
+	title                  string
+	items                  []*menuItem
+	pages                  []menuPage
+	sel, top               int
+	notice                 string
+	noticeAt               time.Time
+	storageStatsAt         time.Time
+	storageFileCount       int
+	storageBytes           int64
+	storageStatsOK         bool
+	networkStatsAt         time.Time
+	networkCounts          [5]int
+	networkInterfaceFilter string
+	filterMode             string
+	key3RestartAt          time.Time
 }
 
 func staticIcon(ic *icon) func() *icon { return func() *icon { return ic } }
@@ -97,7 +100,7 @@ func folder(label string, ic *icon, children ...*menuItem) *menuItem {
 }
 
 func newUI(ctl *Controller) *ui {
-	u := &ui{ctl: ctl, title: "HOME", filterMode: "ALL"}
+	u := &ui{ctl: ctl, title: "HOME", filterMode: "ALL", networkInterfaceFilter: "ALL"}
 	captureItems := []*menuItem{
 		{
 			icon: func() *icon {
@@ -148,37 +151,6 @@ func newUI(ctl *Controller) *ui {
 			u.invalidateStorageStats()
 			u.setNotice(fmt.Sprintf("SAVED %s", formatCount(n)))
 		}),
-		{
-			icon: staticIcon(iconPlay), label: "New file",
-			value: func() string {
-				if ctl.CaptureFileOpen() {
-					return "SAVE FIRST"
-				}
-				return "START"
-			},
-			do: func(a action) {
-				if a != actPress {
-					return
-				}
-				if ctl.CaptureFileOpen() {
-					u.setNotice("SAVE CURRENT FILE FIRST")
-					return
-				}
-				if ctl.InterfaceChanged() {
-					u.setNotice("RESTART REQUIRED")
-					return
-				}
-				_, err := ctl.StartNewFile()
-				if err != nil {
-					u.setNotice("START ERROR")
-					log.Printf("start new capture: %v", err)
-					return
-				}
-				u.invalidateStorageStats()
-				u.setNotice("RECORDING")
-			},
-			hint: "OK:new file",
-		},
 		{icon: staticIcon(iconBars), label: "Packets", value: func() string { return formatCount(ctl.Packets()) }},
 		{icon: staticIcon(iconFolder), label: "File since", value: func() string { return pcapDisplayTime(currentCapturePath()) }},
 	}
@@ -343,8 +315,9 @@ func newUI(ctl *Controller) *ui {
 		{icon: staticIcon(iconBars), label: "Matched", value: func() string { return formatCount(packetCount(u.filterMode)) }},
 		u.packetListFolder(),
 		folder("Latest Packet", iconBars, u.packetDetailItems()...),
-		folder("Network Overview", iconWifi, u.networkOverviewItems(ctl)...),
 	}
+
+	networkItems := append(u.networkIntelligenceItems(), folder("Radio", iconRadio, radioItems...))
 	appearanceItems := []*menuItem{
 		{
 			icon: staticIcon(iconPalette), label: "Color", adjustable: true,
@@ -357,6 +330,21 @@ func newUI(ctl *Controller) *ui {
 				}
 			},
 			hint: "L/R:color",
+		},
+		{
+			icon: staticIcon(iconContrast), label: "Invert colors", adjustable: true,
+			value: func() string {
+				if ctl.InvertColors() {
+					return "ON"
+				}
+				return "OFF"
+			},
+			do: func(a action) {
+				if a == actLeft || a == actRight || a == actPress {
+					ctl.SetInvertColors(!ctl.InvertColors())
+				}
+			},
+			hint: "OK:toggle",
 		},
 		{
 			icon: staticIcon(iconRotate), label: "Rotation", adjustable: true,
@@ -372,9 +360,8 @@ func newUI(ctl *Controller) *ui {
 		},
 	}
 
-	// Files groups the mini file-manager actions and the former System > Storage
-	// information. Capture lifecycle controls (start, pause, save/stop, new file)
-	// remain in Capture; browsing, exporting and deleting saved files live here.
+	// Files groups the mini file-manager actions and storage information.
+	// Capture start/pause and save/stop controls remain in Capture.
 	filesItems := []*menuItem{
 		u.confirmItem(iconFolder, "Save As", func() {
 			if ctl.Running() || ctl.CaptureFileOpen() {
@@ -439,7 +426,7 @@ func newUI(ctl *Controller) *ui {
 
 	u.items = []*menuItem{
 		folder("Capture", iconFolder, captureItems...),
-		folder("Network", iconWifi, radioItems...),
+		folder("Network", iconWifi, networkItems...),
 		folder("Filters", iconFilter, filterItems...),
 		folder("Analyzer", iconBars, analyzerItems...),
 		folder("Appearance", iconPalette, appearanceItems...),

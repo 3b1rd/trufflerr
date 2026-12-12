@@ -17,6 +17,7 @@ type AppSettings struct {
 	DwellMS                   int          `json:"dwell_ms,omitempty"`
 	Filter                    FilterConfig `json:"filter"`
 	Theme                     string       `json:"theme,omitempty"`
+	InvertColors              bool         `json:"invert_colors,omitempty"`
 	Rotation                  int          `json:"rotation,omitempty"`
 	SplashEnabled             bool         `json:"splash_enabled"`
 	SkipInterfaceSelectorOnce bool         `json:"skip_interface_selector_once,omitempty"`

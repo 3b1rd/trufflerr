@@ -84,8 +84,9 @@ var (
 // effort, no strict sync needed for a debug print) by the capture
 // loop for logging context.
 var (
-	currentChannel int32
-	globalIndexDB  *storage.IndexDB
+	currentChannel         int32
+	globalIndexDB          *storage.IndexDB
+	activeCaptureInterface string
 )
 
 const ethPAll = 0x0003 // ETH_P_ALL: catch every frame on the interface
@@ -112,7 +113,7 @@ func Run() {
 	}
 	// Startup screens are rendered before the main controller exists.
 	// Apply persisted appearance settings before opening the LCD.
-	applyInitialTheme(settings.data.Theme)
+	applyInitialAppearance(settings.data.Theme, settings.data.InvertColors)
 	skipSelectorOnce, consumeErr := settings.consumeInterfaceSelectorSkip()
 	if consumeErr != nil {
 		log.Printf("could not consume one-time interface selector skip; showing selector: %v", consumeErr)
@@ -196,6 +197,7 @@ func Run() {
 	if !ok {
 		log.Fatalf("capture interface %q was not found; available: %s", iface, interfaceNames(ifaces))
 	}
+	activeCaptureInterface = iface
 	if err := settings.save(settingsFromFlags(settings.snapshot(), channels, int(dwellFlagValue(*dwellFlag)), filterCfg, iface, selected.Kind)); err != nil {
 		log.Printf("saving settings: %v", err)
 	}
@@ -263,6 +265,7 @@ func Run() {
 	ctl.SetInterfaceKind(selected.Kind)
 	ctl.SetRotation(settings.data.Rotation)
 	ctl.SetSplashEnabled(settings.data.SplashEnabled)
+	ctl.SetInvertColors(settings.data.InvertColors)
 	if settings.data.Theme != "" {
 		ctl.SetTheme(settings.data.Theme)
 	}
@@ -288,6 +291,7 @@ func Run() {
 			if err := flushCapture(); err != nil {
 				log.Printf("periodic pcap flush: %v", err)
 			}
+			flushNetworkIntelligence()
 		}
 	}()
 
@@ -499,7 +503,8 @@ func handleFrame(frame []byte) {
 
 	rssi, hasRSSI := extractRSSI(frame[:rtLen])
 	if recorded {
-		observeCapturedFrame(frame, rtLen, rssi, hasRSSI, int(atomic.LoadInt32(&currentChannel)))
+		info := observeCapturedFrame(frame, rtLen, rssi, hasRSSI, int(atomic.LoadInt32(&currentChannel)))
+		observeNetworkPacket(info, activeCaptureInterface, capturePath)
 	}
 	d := frame[rtLen:]
 	if len(d) < 2 {
@@ -538,28 +543,7 @@ func handleEthernetFrame(frame []byte) {
 	}
 	atomic.AddUint64(&packetsWritten, 1)
 	info := observeCapturedEthernetFrame(frame)
-	if len(frame) >= 14 {
-		recordEthernetEndpoint(frame[6:12], info.SourceIP)
-		recordEthernetEndpoint(frame[0:6], info.DestIP)
-	}
-}
-
-func recordEthernetEndpoint(rawMAC []byte, ip string) {
-	if len(rawMAC) < 6 {
-		return
-	}
-	var mac [6]byte
-	copy(mac[:], rawMAC[:6])
-	if mac == [6]byte{} || mac[0]&0x01 != 0 {
-		return
-	}
-	vendor, _ := storage.LookupVendor(mac)
-	if vendor != "" {
-		vendorIndex.NoteVendorSighting(vendor)
-	}
-	if globalIndexDB != nil {
-		globalIndexDB.RecordDeviceSighting(mac, ip, vendor, capturePath)
-	}
+	observeNetworkPacket(info, activeCaptureInterface, capturePath)
 }
 
 // radiotapField describes one present-bitmap field we need to walk

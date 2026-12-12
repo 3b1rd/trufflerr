@@ -131,6 +131,7 @@ type Controller struct {
 	selectedKind       string
 	interfaces         []wifiInterface
 	theme              string
+	invertColors       bool
 	rotation           int
 	splashEnabled      bool
 	onChange           func()
@@ -443,12 +444,33 @@ func (c *Controller) SetTheme(name string) bool {
 	c.mu.Lock()
 	changed := c.theme != name
 	c.theme = name
+	inverted := c.invertColors
 	c.mu.Unlock()
-	applyTheme(name)
+	applyAppearance(name, inverted)
 	if changed {
 		c.notifyChange()
 	}
 	return true
+}
+
+func (c *Controller) InvertColors() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.invertColors
+}
+
+// SetInvertColors applies a software-inverted LCD palette and persists the setting.
+func (c *Controller) SetInvertColors(enabled bool) bool {
+	c.mu.Lock()
+	changed := c.invertColors != enabled
+	c.invertColors = enabled
+	theme := c.theme
+	c.mu.Unlock()
+	applyAppearance(theme, enabled)
+	if changed {
+		c.notifyChange()
+	}
+	return changed
 }
 
 func (c *Controller) CycleTheme(dir int) string {
@@ -466,8 +488,9 @@ func (c *Controller) CycleTheme(dir int) string {
 	idx = ((idx+dir)%len(themeNames) + len(themeNames)) % len(themeNames)
 	c.theme = themeNames[idx]
 	name := c.theme
+	inverted := c.invertColors
 	c.mu.Unlock()
-	applyTheme(name)
+	applyAppearance(name, inverted)
 	c.notifyChange()
 	return name
 }
@@ -549,6 +572,7 @@ func (c *Controller) Settings() AppSettings {
 		DwellMS:       int(c.dwell.Milliseconds()),
 		Filter:        c.filter,
 		Theme:         c.theme,
+		InvertColors:  c.invertColors,
 		Rotation:      normalizeRotation(c.rotation),
 		SplashEnabled: c.splashEnabled,
 	}

@@ -33,6 +33,10 @@ func validTheme(name string) bool {
 }
 
 func applyTheme(name string) {
+	applyAppearance(name, false)
+}
+
+func applyAppearance(name string, inverted bool) {
 	palette, ok := palettes[name]
 	if !ok {
 		palette = palettes["Teal"]
@@ -42,14 +46,24 @@ func applyTheme(name string) {
 	colTealDim = palette.muted
 	colSel = palette.selected
 	colHeader = palette.header
+	if inverted {
+		colBG = ^colBG
+		colTeal = ^colTeal
+		colTealDim = ^colTealDim
+		colSel = ^colSel
+		colHeader = ^colHeader
+	}
 }
 
 // applyInitialTheme makes the saved palette available to every LCD screen,
-// including the startup radio selector which is drawn before the main UI
-// controller is created. Unknown or absent settings fall back to Teal.
+// including startup screens rendered before the main UI controller exists.
 func applyInitialTheme(name string) {
+	applyInitialAppearance(name, false)
+}
+
+func applyInitialAppearance(name string, inverted bool) {
 	if !validTheme(name) {
 		name = "Teal"
 	}
-	applyTheme(name)
+	applyAppearance(name, inverted)
 }

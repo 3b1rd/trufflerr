@@ -63,16 +63,19 @@ func openCaptureFileWithLinkType(path string, linkType uint16) error {
 // the final on-disk size. It is safe to call more than once.
 func closeCaptureFile() (string, uint64, error) {
 	frameMu.Lock()
-	defer frameMu.Unlock()
 	path := capturePath
 	n := atomic.LoadUint64(&packetsWritten)
 	if pcapWriter == nil {
+		frameMu.Unlock()
+		flushNetworkIntelligence()
 		return path, n, nil
 	}
 	writer := pcapWriter
 	pcapWriter = nil
 	closeErr := writer.Close()
 	vendorIndex.Flush()
+	frameMu.Unlock()
+	flushNetworkIntelligence()
 	return path, n, closeErr
 }
 

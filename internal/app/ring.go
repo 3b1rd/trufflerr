@@ -1,29 +1,15 @@
 // ring.go
 //
-// TPACKET_V3 + mmap ring buffer capture path, replacing one
-// Recvfrom() syscall per packet with batches handed over a block at
-// a time. This is, bar none, the least-verified file in this
-// project so far — more so than the radiotap parser or the EAPOL
-// path, both of which at least deal with on-the-wire formats that
-// don't depend on exactly which kernel you're running. This does:
-// the tpacket_req3/tpacket_block_desc/tpacket3_hdr layouts below are
-// transcribed from Documentation/networking/packet_mmap.rst (and the
-// corresponding linux/if_packet.h) from memory, in a sandboxed
-// session with no kernel headers, no `go doc`, and no way to open a
-// real AF_PACKET socket to test against. I have deliberately only
-// hardcoded the offsets I'm confident can't be wrong — see the two
-// "ONLY THESE OFFSETS" comments below — and left everything else
-// (seq_num, timestamps, the hv1 union, seqlock details) unread,
-// specifically to keep the unverifiable surface as small as
-// possible, the same reasoning as the OUI table: don't encode
-// certainty I don't have.
+// TPACKET_V3 mmap ring-buffer capture path. It receives packet batches
+// one block at a time instead of issuing one Recvfrom syscall per packet.
+// The structures below follow the Linux packet_mmap ABI documented in
+// Documentation/networking/packet_mmap.rst and linux/if_packet.h. Only
+// fields required to walk blocks and packet payloads are read; unused
+// alignment-sensitive fields are deliberately left untouched.
 //
-// WHAT TO DO BEFORE TRUSTING THIS ON REAL TRAFFIC: run with -ring=1
-// (default) side by side with -ring=0 (the old per-packet Recvfrom
-// path, still here and unchanged) against the same traffic, and
-// diff packet counts and a few frame contents between the two
-// pcapng files. If they don't match, the per-packet path is the
-// known-good fallback — file an issue in your head, not in a crash.
+// On target hardware, compare the default ring path (-ring=1) with the
+// Recvfrom fallback (-ring=0) using the same traffic and check packet
+// counts and sample frame contents when validating a kernel/driver setup.
 //
 // # LAYOUT NOTES
 //
@@ -76,14 +62,10 @@ import (
 )
 
 const (
-	// SOL_PACKET / PACKET_VERSION / PACKET_RX_RING / TPACKET_V3:
-	// stable Linux ABI constants from linux/if_packet.h and
-	// linux/socket.h. Defined here as our own untyped constants
-	// instead of referencing unix.SOL_PACKET etc. — I can't confirm
-	// from this sandbox whether golang.org/x/sys/unix exposes all of
-	// these under these exact names, and a missing/renamed constant
-	// would be a build break rather than a runtime surprise, so
-	// there's nothing to gain from depending on it here.
+	// SOL_PACKET / PACKET_VERSION / PACKET_RX_RING / TPACKET_V3 are
+	// stable Linux UAPI constants from linux/if_packet.h and
+	// linux/socket.h. Local constants keep the ABI values explicit
+	// and independent of x/sys naming variants.
 	solPacket     = 263
 	packetVersion = 10
 	packetRxRing  = 5
@@ -299,14 +281,9 @@ func loadBlockStatus(block []byte) uint32 {
 	return atomic.LoadUint32(p)
 }
 
-// rawSetsockopt calls setsockopt(2) directly via Syscall6 rather
-// than through any golang.org/x/sys/unix typed helper (SetsockoptInt
-// and friends don't cover an arbitrary-struct option like
-// tpacket_req3, and I can't confirm from this sandbox whether a
-// byte-buffer-accepting variant exists under some name). SYS_SETSOCKOPT
-// and Syscall6 are about as close to "guaranteed to exist with this
-// signature" as this package gets, which is exactly why this uses
-// them instead of guessing at a higher-level wrapper.
+// rawSetsockopt calls setsockopt(2) directly because PACKET_RX_RING
+// expects the explicitly serialized tpacket_req3 ABI structure rather
+// than a scalar socket option.
 func rawSetsockopt(fd, level, name int, value []byte) error {
 	if len(value) == 0 {
 		return fmt.Errorf("rawSetsockopt: empty value")

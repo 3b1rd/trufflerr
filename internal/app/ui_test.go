@@ -37,6 +37,17 @@ func testUI(t *testing.T) (*ui, *Controller) {
 	return newUI(ctl), ctl
 }
 
+func selectMenuItemByLabel(t *testing.T, u *ui, label string) {
+	t.Helper()
+	for i, item := range u.items {
+		if item.label == label {
+			u.sel = i
+			return
+		}
+	}
+	t.Fatalf("menu item %q not found in %q", label, u.title)
+}
+
 func canvasToPNG(c *canvas, path string) error {
 	img := image.NewRGBA(image.Rect(0, 0, c.w, c.h))
 	for y := 0; y < c.h; y++ {
@@ -74,6 +85,19 @@ func TestNavigationWrapsAndFolderNavigation(t *testing.T) {
 	}
 }
 
+func TestCaptureMenuUsesCaptureControlInsteadOfNewFileEntry(t *testing.T) {
+	u, _ := testUI(t)
+	u.handle(btnPress)
+	for _, item := range u.items {
+		if strings.EqualFold(item.label, "New file") {
+			t.Fatal("Capture menu should not contain a redundant New file entry")
+		}
+	}
+	if len(u.items) < 2 || u.items[1].label != "Capture" {
+		t.Fatalf("Capture menu should begin with the Capture control: %#v", u.items)
+	}
+}
+
 func TestFolderNavigationAndControllerSettings(t *testing.T) {
 	u, ctl := testUI(t)
 	u.handle(btnRight) // RIGHT acts as OK: enter Capture folder
@@ -88,7 +112,9 @@ func TestFolderNavigationAndControllerSettings(t *testing.T) {
 	}
 
 	u.handle(btnLeft) // back to root
-	u.handle(btnDown) // Radio folder
+	u.handle(btnDown) // Network folder
+	u.handle(btnPress)
+	selectMenuItemByLabel(t, u, "Radio")
 	u.handle(btnPress)
 	u.handle(btnDown) // Interface
 	u.handle(btnDown) // Channels
@@ -296,7 +322,7 @@ func TestFilesTabOwnsFileActionsAndAppearanceHasPaletteIcon(t *testing.T) {
 func TestFilterItemsNAWithoutRadiotap(t *testing.T) {
 	u, ctl := testUI(t)
 	ctl.attachSocket(-1, false)
-	u.handle(btnDown) // Radio
+	u.handle(btnDown) // Network
 	u.handle(btnDown) // Filters
 	u.handle(btnPress)
 	u.handle(btnDown) // Drop ACK
@@ -349,9 +375,9 @@ func TestSaveAndStartNewCaptureFromUI(t *testing.T) {
 		t.Fatalf("saved pcap missing: %v", err)
 	}
 
-	// Selection remains on Save & stop; one DOWN selects New file.
-	u.handle(btnDown)  // New file
-	u.handle(btnRight) // RIGHT acts as OK
+	// Return to the Capture control; it starts a fresh file when none is open.
+	u.handle(btnUp)    // Capture
+	u.handle(btnRight) // RIGHT acts as start
 	if !ctl.CaptureFileOpen() || !ctl.Running() {
 		t.Fatal("RIGHT should open a new file and resume capture")
 	}
@@ -541,6 +567,14 @@ func TestAnalyzerProtocolFilterAndAppearanceColorMenu(t *testing.T) {
 	if got := ctl.Theme(); got != "Green" {
 		t.Fatalf("theme = %q, want Green", got)
 	}
+	u.handle(btnDown) // Invert colors
+	if got := u.items[u.sel].value(); got != "OFF" {
+		t.Fatalf("initial invert setting = %q, want OFF", got)
+	}
+	u.handle(btnPress)
+	if got := u.items[u.sel].value(); got != "ON" || !ctl.Settings().InvertColors {
+		t.Fatalf("invert setting = %q, persisted=%v; want ON", got, ctl.Settings().InvertColors)
+	}
 	applyTheme("Teal")
 }
 
@@ -561,6 +595,8 @@ func TestInterfaceChangeRequiresDoublePressToRestart(t *testing.T) {
 	})
 
 	u.handle(btnDown) // Network folder
+	u.handle(btnPress)
+	selectMenuItemByLabel(t, u, "Radio")
 	u.handle(btnPress)
 	u.handle(btnDown) // Interface
 	u.handle(btnRight)
@@ -621,5 +657,59 @@ func TestSystemRestartAndKey3Shortcut(t *testing.T) {
 	u.handle(btnPress)
 	if restarts != 2 {
 		t.Fatalf("System restart calls = %d, want 2 total", restarts)
+	}
+}
+
+func TestNetworkMenuIncludesIntelligenceAndInterfaceFilter(t *testing.T) {
+	u, ctl := testUI(t)
+	info := PacketInfo{
+		At: time.Now(), SourceMAC: "02:00:00:00:00:31", SourceIP: "192.0.2.31",
+	}
+	observeNetworkPacket(info, "eth0", "capture.pcapng")
+	if len(filterDevicesByInterface(networkDeviceRecords(20), "eth0")) != 1 {
+		t.Fatal("interface filter should return records for the selected interface")
+	}
+	if len(filterDevicesByInterface(networkDeviceRecords(20), "wlan9")) != 0 {
+		t.Fatal("interface filter should exclude records from other interfaces")
+	}
+
+	u.move(+1)
+	u.handle(btnPress)
+	if u.title != "Network" {
+		t.Fatalf("opened page = %q, want Network", u.title)
+	}
+	wantItems := []string{"Back", "Interface filter", "Overview", "Devices", "IP & Ethernet", "Traffic", "Radio"}
+	if len(u.items) != len(wantItems) {
+		t.Fatalf("Network menu has %d items, want %d: %#v", len(u.items), len(wantItems), u.items)
+	}
+	for i, want := range wantItems {
+		if u.items[i].label != want {
+			t.Fatalf("Network menu item %d = %q, want %q", i, u.items[i].label, want)
+		}
+	}
+	if u.items[1].value() != "ALL" {
+		t.Fatalf("default interface filter = %q, want ALL", u.items[1].value())
+	}
+	selectMenuItemByLabel(t, u, "IP & Ethernet")
+	u.handle(btnPress)
+	for i, want := range []string{"Back", "DHCP", "DNS", "ARP"} {
+		if i >= len(u.items) || u.items[i].label != want {
+			t.Fatalf("IP & Ethernet item %d = %#v, want %q", i, u.items, want)
+		}
+	}
+	u.handle(btnLeft)
+	selectMenuItemByLabel(t, u, "Traffic")
+	u.handle(btnPress)
+	if len(u.items) != 2 || u.items[1].label != "Connections" {
+		t.Fatalf("Traffic folder = %#v, want a Connections entry", u.items)
+	}
+	u.handle(btnLeft)
+	u.sel = 1
+	u.handle(btnRight)
+	if got := u.items[1].value(); got != "eth0" {
+		t.Fatalf("cycled interface filter = %q, want eth0", got)
+	}
+	if ctl.Interface() != "wlan1" {
+		t.Fatal("Network interface filtering must not change the capture interface")
 	}
 }

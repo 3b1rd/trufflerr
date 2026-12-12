@@ -14,6 +14,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 		Interface:                 "wlan1",
 		InterfaceType:             interfaceKindWiFi,
 		Rotation:                  90,
+		InvertColors:              true,
 		SplashEnabled:             false,
 		SkipInterfaceSelectorOnce: true,
 		Channels:                  []int{1, 6, 11},
@@ -182,6 +183,52 @@ func TestApplyInitialThemeUsesSavedPaletteForStartup(t *testing.T) {
 	applyInitialTheme("not-a-theme")
 	if got, want := colTeal, palettes["Teal"].accent; got != want {
 		t.Fatalf("invalid saved theme accent = %#x, want default Teal %#x", got, want)
+	}
+}
+
+func TestControllerInvertColorsPersistsAndTracksThemeChanges(t *testing.T) {
+	ctl := newController("wlan0", []int{1, 6, 11}, 300000000, FilterConfig{})
+	var changes int
+	ctl.SetOnChange(func() { changes++ })
+	if !ctl.SetTheme("Amber") {
+		t.Fatal("expected Amber theme to be accepted")
+	}
+	if !ctl.SetInvertColors(true) {
+		t.Fatal("expected color inversion to be enabled")
+	}
+	if !ctl.InvertColors() || !ctl.Settings().InvertColors {
+		t.Fatal("color inversion should be enabled and persisted")
+	}
+	if got, want := colBG, ^palettes["Amber"].bg; got != want {
+		t.Fatalf("inverted background = %#x, want %#x", got, want)
+	}
+	if got, want := colTeal, ^palettes["Amber"].accent; got != want {
+		t.Fatalf("inverted accent = %#x, want %#x", got, want)
+	}
+	ctl.SetTheme("Blue")
+	if got, want := colTeal, ^palettes["Blue"].accent; got != want {
+		t.Fatalf("theme change should retain inversion: got %#x want %#x", got, want)
+	}
+	if !ctl.SetInvertColors(false) {
+		t.Fatal("expected color inversion to be disabled")
+	}
+	if got, want := colBG, palettes["Blue"].bg; got != want {
+		t.Fatalf("normal background = %#x, want %#x", got, want)
+	}
+	if changes != 4 {
+		t.Fatalf("settings change notifications = %d, want 4", changes)
+	}
+	applyTheme("Teal")
+}
+
+func TestApplyInitialAppearanceIncludesSavedInversion(t *testing.T) {
+	t.Cleanup(func() { applyTheme("Teal") })
+	applyInitialAppearance("Green", true)
+	if got, want := colBG, ^palettes["Green"].bg; got != want {
+		t.Fatalf("startup background = %#x, want inverted Green %#x", got, want)
+	}
+	if got, want := colTealDim, ^palettes["Green"].muted; got != want {
+		t.Fatalf("startup muted accent = %#x, want %#x", got, want)
 	}
 }
 

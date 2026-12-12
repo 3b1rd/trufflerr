@@ -4,21 +4,13 @@
 // top of the pcapng files and flat by-vendor/ indexes. PCAPNG remains
 // the lossless record; the database stores searchable summaries such
 // as BSSID/SSID/RSSI history, handshake observations, and rate-limited
-// Ethernet MAC/IP/vendor sightings.
+// Wi-Fi/Ethernet MAC/IP/vendor sightings.
 //
-// DRIVER: modernc.org/sqlite, a pure-Go SQLite implementation — not
-// mattn/go-sqlite3, which needs cgo and so can't cross-compile with
-// CGO_ENABLED=0 the way the rest of this project's build line
-// (monitor_capture.go's header comment) requires. Get it with:
-//
-//	go get modernc.org/sqlite
-//
-// on a machine with normal internet access, same as x/sys/unix
-// (monitor_capture.go) and the manuf database (tools/fetch_oui.go) —
-// this sandboxed session can't fetch external Go modules itself, so
-// this file is type-checked here against a local stub, not built
-// against the real driver. Run `go vet ./...` / `go test ./...`
-// again yourself once the real module is fetched.
+// DRIVER: modernc.org/sqlite is a pure-Go SQLite implementation, allowing
+// the application to build for Linux ARMv6 with CGO_ENABLED=0. The database
+// stores searchable summaries; PCAPNG remains the authoritative packet record.
+// Network summary tables are periodically pruned to keep long-running devices
+// from accumulating unbounded DNS and conversation history.
 //
 // SCHEMA
 //
@@ -96,8 +88,78 @@ CREATE TABLE IF NOT EXISTS devices (
 	sightings   INTEGER NOT NULL DEFAULT 0,
 	first_seen  INTEGER NOT NULL,
 	last_seen   INTEGER NOT NULL,
-	pcap_file   TEXT
+	pcap_file   TEXT,
+	hostname    TEXT NOT NULL DEFAULT '',
+	interface   TEXT NOT NULL DEFAULT ''
 );
+CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen);
+
+CREATE TABLE IF NOT EXISTS dhcp_leases (
+	client_mac    TEXT NOT NULL,
+	interface     TEXT NOT NULL DEFAULT '',
+	client_ip     TEXT NOT NULL DEFAULT '',
+	requested_ip  TEXT NOT NULL DEFAULT '',
+	server_ip     TEXT NOT NULL DEFAULT '',
+	hostname      TEXT NOT NULL DEFAULT '',
+	message       TEXT NOT NULL DEFAULT '',
+	lease_seconds INTEGER NOT NULL DEFAULT 0,
+	first_seen    INTEGER NOT NULL,
+	last_seen     INTEGER NOT NULL,
+	pcap_file     TEXT,
+	PRIMARY KEY(client_mac, interface)
+);
+CREATE INDEX IF NOT EXISTS idx_dhcp_leases_last_seen ON dhcp_leases(last_seen);
+
+CREATE TABLE IF NOT EXISTS dns_queries (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	dns_id        INTEGER NOT NULL,
+	client_ip     TEXT NOT NULL DEFAULT '',
+	server_ip     TEXT NOT NULL DEFAULT '',
+	domain        TEXT NOT NULL DEFAULT '',
+	query_type    TEXT NOT NULL DEFAULT '',
+	answers       TEXT NOT NULL DEFAULT '',
+	response_code TEXT NOT NULL DEFAULT '',
+	response_ms   INTEGER NOT NULL DEFAULT 0,
+	is_response   INTEGER NOT NULL DEFAULT 0,
+	interface     TEXT NOT NULL DEFAULT '',
+	first_seen    INTEGER NOT NULL,
+	last_seen     INTEGER NOT NULL,
+	pcap_file     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_dns_queries_domain ON dns_queries(domain);
+CREATE INDEX IF NOT EXISTS idx_dns_queries_last_seen ON dns_queries(last_seen);
+
+CREATE TABLE IF NOT EXISTS arp_entries (
+	ip           TEXT NOT NULL,
+	interface    TEXT NOT NULL DEFAULT '',
+	mac          TEXT NOT NULL,
+	previous_mac TEXT NOT NULL DEFAULT '',
+	vendor       TEXT NOT NULL DEFAULT '',
+	operation    TEXT NOT NULL DEFAULT '',
+	conflict     INTEGER NOT NULL DEFAULT 0,
+	first_seen   INTEGER NOT NULL,
+	last_seen    INTEGER NOT NULL,
+	pcap_file    TEXT,
+	PRIMARY KEY(ip, interface)
+);
+CREATE INDEX IF NOT EXISTS idx_arp_entries_last_seen ON arp_entries(last_seen);
+
+CREATE TABLE IF NOT EXISTS conversations (
+	protocol   TEXT NOT NULL,
+	endpoint_a TEXT NOT NULL,
+	endpoint_b TEXT NOT NULL,
+	interface  TEXT NOT NULL DEFAULT '',
+	packets_ab INTEGER NOT NULL DEFAULT 0,
+	packets_ba INTEGER NOT NULL DEFAULT 0,
+	bytes_ab   INTEGER NOT NULL DEFAULT 0,
+	bytes_ba   INTEGER NOT NULL DEFAULT 0,
+	state      TEXT NOT NULL DEFAULT '',
+	first_seen INTEGER NOT NULL,
+	last_seen  INTEGER NOT NULL,
+	pcap_file  TEXT,
+	PRIMARY KEY(protocol, endpoint_a, endpoint_b, interface)
+);
+CREATE INDEX IF NOT EXISTS idx_conversations_last_seen ON conversations(last_seen);
 `
 
 // indexDB wraps the *sql.DB plus the per-BSSID RSSI-sample throttle
@@ -110,6 +172,7 @@ type IndexDB struct {
 	mu               sync.Mutex
 	lastRSSISample   map[[6]byte]time.Time
 	lastDeviceSample map[[6]byte]time.Time
+	lastNetworkPrune time.Time
 }
 
 // rssiSampleInterval is the minimum time between rssi_history rows
@@ -137,6 +200,10 @@ func OpenIndexDB(path string) (*IndexDB, error) {
 	if _, err := db.Exec(schemaSQL); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
+	}
+	if err := migrateIndexDB(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
 	return &IndexDB{
 		db: db, lastRSSISample: map[[6]byte]time.Time{},
@@ -272,4 +339,47 @@ func (idx *IndexDB) RecordDeviceSighting(mac [6]byte, ip, vendor, pcapFile strin
 // in the database read naturally next to the live output.
 func formatMAC(mac [6]byte) string {
 	return fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5])
+}
+
+func migrateIndexDB(db *sql.DB) error {
+	for _, column := range []struct{ table, name, definition string }{
+		{"devices", "hostname", "TEXT NOT NULL DEFAULT ''"},
+		{"devices", "interface", "TEXT NOT NULL DEFAULT ''"},
+		{"dhcp_leases", "requested_ip", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := ensureColumn(db, column.table, column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureColumn(db *sql.DB, table, column, definition string) error {
+	rows, err := db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, dataType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == column {
+			found = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if found {
+		return nil
+	}
+	_, err = db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition)
+	return err
 }
