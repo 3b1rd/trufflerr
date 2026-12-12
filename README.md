@@ -87,6 +87,7 @@ cmd/trufflerr/       Application entry point
 internal/app/        Capture runtime, protocol decoding, network intelligence, PCAPNG, LCD UI, GPIO, settings
 internal/storage/    Capture directories, SQLite records, vendor indexes, and OUI data
 deploy/              On-device installer and systemd service files
+tools/fetch_oui/     Generator for the embedded Wireshark OUI snapshot
 assets/              Project artwork used by the README
 wiki/                Installation and ARMv6 build documentation
 ```
@@ -95,18 +96,11 @@ wiki/                Installation and ARMv6 build documentation
 
 Wi-Fi capture uses radiotap/802.11 frames and can hop across configured channels. Ethernet capture uses ordinary Ethernet frames and supports Ethernet II, stacked VLAN tags, ARP, IPv4/IPv6, TCP/UDP, DHCPv4, DNS, and selected control protocols. `internal/app/protocol_decode.go` handles bounded protocol parsing, `internal/app/network_intel.go` correlates live observations, and `internal/storage/network_records.go` stores searchable records in SQLite. The LCD exposes the results under **Network**.
 
-## Network Intelligence
+### OUI vendor lookup
 
-The **Network** menu provides a shared interface filter and groups its passive tools into compact folders:
+Device vendor names are resolved through an embedded snapshot of Wireshark's [`manuf` database](https://www.wireshark.org/download/automated/data/manuf). The generated `internal/storage/oui_data.tsv` table is bundled into the application with Go's `embed` support and loaded into an in-memory lookup map at startup, so the device does not need an Internet connection for vendor lookup. Matching uses the first 24 bits (MA-L OUI) of a MAC address. The generator intentionally skips smaller MA-M (/28) and MA-S (/36) assignments because the current lookup key contains only the first three MAC bytes; including those subranges at that granularity could attribute an address to the wrong organization. Locally administered and randomized MAC addresses are not assigned a globally unique OUI and therefore do not resolve to a vendor.
 
-- **Overview** and **Devices** — the compact Devices list shows MAC addresses only. Select a device to inspect its IP address, OUI vendor, DHCP hostname when available, interface, observation count, and first/last seen times. Devices first observed in the current capture session show a `NEW` status in their details for one minute.
-- **IP & Ethernet** — groups **DHCP**, **DNS**, and **ARP**. DHCP shows DHCPv4 Discover, Offer, Request, ACK, client MAC, assigned/current IP, separately shown requested IP, server, hostname, and lease duration. DNS shows queries and responses on UDP 53, mDNS 5353, LLMNR 5355, and complete length-prefixed DNS messages visible in TCP port 53 segments. ARP shows observed IPv4-to-MAC mappings and flags changed mappings for review.
-- **Traffic** — **Connections** shows TCP/UDP endpoint pairs with packet and byte totals in both directions. TCP state is inferred from observed flags and is not a full connection tracker or stream reassembly engine.
-- **Radio** — selects the capture interface and configures Wi-Fi channel hopping where supported.
-
-The embedded OUI lookup is based on MA-L (24-bit) assignments from the Wireshark `manuf` data. Randomized or locally administered MAC addresses do not resolve to a vendor. DHCPv6 is not decoded in this release. DNS-over-HTTPS and DNS-over-TLS payloads are not decoded. Visibility is limited to packets received by the selected interface; a switched Ethernet network may require a configured SPAN/mirror port or network TAP to expose other hosts' unicast traffic.
-
-Network filters affect only the LCD views and indexed summaries. They never discard packets from the PCAPNG file. Indexed device, DHCP, DNS, ARP, and conversation summaries are periodically pruned to the latest 5,000 records per category; original PCAPNG files are not affected. Trufflerr does not perform active network scans, spoofing, or packet injection.
+Maintainers can refresh the checked-in snapshot from a development machine with Internet access by running `go run ./tools/fetch_oui` from the repository root, then rebuilding Trufflerr. The running application does not fetch or update the vendor database automatically.
 
 ## Project details
 
