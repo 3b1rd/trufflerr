@@ -18,6 +18,7 @@ type AppSettings struct {
 	Filter                    FilterConfig `json:"filter"`
 	Brightness                int          `json:"brightness,omitempty"`
 	Theme                     string       `json:"theme,omitempty"`
+	Monochrome                bool         `json:"monochrome,omitempty"`
 	InvertColors              bool         `json:"invert_colors,omitempty"`
 	Rotation                  int          `json:"rotation,omitempty"`
 	SplashEnabled             bool         `json:"splash_enabled"`

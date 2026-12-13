@@ -43,17 +43,15 @@ func (u *ui) sessionFolder() *menuItem {
 		return formatCount(r.Packets)
 	}
 	item.childrenFn = func() []*menuItem {
-		r, started := liveSession.report()
+		r, _ := liveSession.report()
 		items := []*menuItem{
-			valueItem(iconClock, "Since", func() string { return formatTimeOrNA(started) }),
-			u.liveMonitorItem(),
 			u.confirmItem(iconTrash, "Reset session", func() {
 				liveSession.reset()
 				liveAPs.Reset()
 				u.setNotice("SESSION RESET")
 			}),
 		}
-		items[2].hint = "OKx2:clear stats+APs"
+		items[0].hint = "OKx2:clear stats+APs"
 		if r.Packets == 0 {
 			return append(items, noNetworkData("No traffic yet")...)
 		}

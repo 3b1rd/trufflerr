@@ -133,6 +133,7 @@ type Controller struct {
 	selectedKind       string
 	interfaces         []wifiInterface
 	theme              string
+	monochrome         bool
 	invertColors       bool
 	rotation           int
 	brightness         int
@@ -453,8 +454,9 @@ func (c *Controller) SetTheme(name string) bool {
 	changed := c.theme != name
 	c.theme = name
 	inverted := c.invertColors
+	monochrome := c.monochrome
 	c.mu.Unlock()
-	applyAppearance(name, inverted)
+	applyAppearance(name, inverted, monochrome)
 	if changed {
 		c.notifyChange()
 	}
@@ -467,14 +469,35 @@ func (c *Controller) InvertColors() bool {
 	return c.invertColors
 }
 
+func (c *Controller) Monochrome() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.monochrome
+}
+
+func (c *Controller) SetMonochrome(enabled bool) bool {
+	c.mu.Lock()
+	changed := c.monochrome != enabled
+	c.monochrome = enabled
+	theme := c.theme
+	inverted := c.invertColors
+	c.mu.Unlock()
+	applyAppearance(theme, inverted, enabled)
+	if changed {
+		c.notifyChange()
+	}
+	return changed
+}
+
 // SetInvertColors applies a software-inverted LCD palette and persists the setting.
 func (c *Controller) SetInvertColors(enabled bool) bool {
 	c.mu.Lock()
 	changed := c.invertColors != enabled
 	c.invertColors = enabled
 	theme := c.theme
+	monochrome := c.monochrome
 	c.mu.Unlock()
-	applyAppearance(theme, enabled)
+	applyAppearance(theme, enabled, monochrome)
 	if changed {
 		c.notifyChange()
 	}
@@ -497,8 +520,9 @@ func (c *Controller) CycleTheme(dir int) string {
 	c.theme = themeNames[idx]
 	name := c.theme
 	inverted := c.invertColors
+	monochrome := c.monochrome
 	c.mu.Unlock()
-	applyAppearance(name, inverted)
+	applyAppearance(name, inverted, monochrome)
 	c.notifyChange()
 	return name
 }
@@ -632,6 +656,7 @@ func (c *Controller) Settings() AppSettings {
 		DwellMS:       int(c.dwell.Milliseconds()),
 		Filter:        c.filter,
 		Theme:         c.theme,
+		Monochrome:    c.monochrome,
 		InvertColors:  c.invertColors,
 		Rotation:      normalizeRotation(c.rotation),
 		Brightness:    normalizeBrightness(c.brightness),

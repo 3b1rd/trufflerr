@@ -33,19 +33,28 @@ func validTheme(name string) bool {
 }
 
 func applyTheme(name string) {
-	applyAppearance(name, false)
+	applyAppearance(name, false, false)
 }
 
-func applyAppearance(name string, inverted bool) {
+func applyAppearance(name string, inverted, monochrome bool) {
 	palette, ok := palettes[name]
 	if !ok {
 		palette = palettes["Teal"]
 	}
+
 	colBG = palette.bg
 	colTeal = palette.accent
 	colTealDim = palette.muted
 	colSel = palette.selected
 	colHeader = palette.header
+
+	if monochrome {
+		colTeal = rgb565(255, 255, 255)
+		colTealDim = rgb565(255, 255, 255)
+		colSel = rgb565(24, 24, 24)
+		colHeader = rgb565(12, 12, 12)
+	}
+
 	if inverted {
 		colBG = ^colBG
 		colTeal = ^colTeal
@@ -58,12 +67,12 @@ func applyAppearance(name string, inverted bool) {
 // applyInitialTheme makes the saved palette available to every LCD screen,
 // including startup screens rendered before the main UI controller exists.
 func applyInitialTheme(name string) {
-	applyInitialAppearance(name, false)
+	applyInitialAppearance(name, false, false)
 }
 
-func applyInitialAppearance(name string, inverted bool) {
+func applyInitialAppearance(name string, inverted, monochrome bool) {
 	if !validTheme(name) {
 		name = "Teal"
 	}
-	applyAppearance(name, inverted)
+	applyAppearance(name, inverted, monochrome)
 }

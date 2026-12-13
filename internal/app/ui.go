@@ -374,6 +374,7 @@ func (u *ui) analyzerItems() []*menuItem {
 		hint: "L/R:filter",
 	}
 	return []*menuItem{
+		u.liveMonitorItem(),
 		protocolItem,
 		{icon: staticIcon(iconBars), label: "Matched", value: func() string { return formatCount(packetCount(u.filterMode)) }},
 		folder("Latest Packet", iconBars, u.packetDetailItems()...),
@@ -414,6 +415,16 @@ func (u *ui) displayItems() []*menuItem {
 				}
 			},
 			hint: "L/R:color",
+		},
+		{
+			icon: staticIcon(iconPalette), label: "Monochrome", adjustable: true,
+			value: func() string { return onOff(ctl.Monochrome()) },
+			do: func(a action) {
+				if a == actLeft || a == actRight || a == actPress {
+					ctl.SetMonochrome(!ctl.Monochrome())
+				}
+			},
+			hint: "OK:toggle",
 		},
 		{
 			icon: staticIcon(iconContrast), label: "Invert colors", adjustable: true,
@@ -497,10 +508,99 @@ func (u *ui) filesItems() []*menuItem {
 	lastCapture := folder("Last capture", iconFolder, exportItem, deleteItem)
 	return []*menuItem{
 		u.captureFilesFolder(),
+		u.vendorFilesFolder(),
 		lastCapture,
 		diskUsed,
 		freeDisk,
 	}
+}
+
+// vendorFilesFolder browses the per-vendor capture indexes stored as
+// by-vendor/<Vendor>.conf. Capture references open the same report browser as PCAP files.
+func (u *ui) vendorFilesFolder() *menuItem {
+	item := folder("by-vendor", iconFolder)
+	item.value = func() string {
+		files, err := storage.ListVendorConfigFiles()
+		if err != nil {
+			return "ERR"
+		}
+		return strconv.Itoa(len(files))
+	}
+	item.childrenFn = func() []*menuItem {
+		files, err := storage.ListVendorConfigFiles()
+		if err != nil {
+			log.Printf("list vendor configs: %v", err)
+			return []*menuItem{{icon: staticIcon(iconFolder), label: "Read error", value: func() string { return "ERR" }}}
+		}
+		if len(files) == 0 {
+			return []*menuItem{{icon: staticIcon(iconFolder), label: "No configs", value: func() string { return "-" }}}
+		}
+
+		children := make([]*menuItem, 0, len(files))
+		for _, name := range files {
+			configName := name
+			configItem := folder(compactLCDValue(configName, 23), iconFolder)
+			configItem.value = nil
+			configItem.childrenFn = func() []*menuItem {
+				return u.vendorConfigEntries(configName)
+			}
+			children = append(children, configItem)
+		}
+		return children
+	}
+	return item
+}
+
+func (u *ui) vendorConfigEntries(name string) []*menuItem {
+	entries, err := storage.ReadVendorConfig(name)
+	if err != nil {
+		log.Printf("read vendor config %s: %v", name, err)
+		return []*menuItem{{icon: staticIcon(iconFolder), label: "Read error", value: func() string { return "ERR" }}}
+	}
+	if len(entries) == 0 {
+		return []*menuItem{{icon: staticIcon(iconFolder), label: "No captures", value: func() string { return "-" }}}
+	}
+
+	items := make([]*menuItem, 0, len(entries))
+	activePath := ""
+	if captureFileOpen() {
+		activePath = filepath.Clean(currentCapturePath())
+	}
+	for _, capture := range entries {
+		current := capture
+		if current.Filename == "" || filepath.Base(current.Filename) != current.Filename ||
+			!strings.EqualFold(filepath.Ext(current.Filename), ".pcapng") {
+			items = append(items, &menuItem{
+				icon: staticIcon(iconFolder), label: compactLCDValue(current.Filename, 23),
+				value: func() string { return "INVALID" },
+			})
+			continue
+		}
+
+		path := filepath.Join(storage.PcapDir, current.Filename)
+		if activePath != "" && filepath.Clean(path) == activePath {
+			items = append(items, &menuItem{
+				icon: staticIcon(iconFolder), label: compactLCDValue(current.Filename, 23),
+				value: func() string { return "RECORDING" },
+			})
+			continue
+		}
+
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			items = append(items, &menuItem{
+				icon: staticIcon(iconFolder), label: compactLCDValue(current.Filename, 23),
+				value: func() string { return "MISSING" },
+			})
+			continue
+		}
+
+		file := captureFileEntry{
+			Path: path, Name: current.Filename, Size: info.Size(), ModTime: info.ModTime(),
+		}
+		items = append(items, u.captureFileItem(file))
+	}
+	return items
 }
 
 func (u *ui) diagnosticsItem() *menuItem {
@@ -530,9 +630,9 @@ func (u *ui) systemItems() []*menuItem {
 // place:
 //
 //	Capture     start/pause, save, counters, Source (interface/channels), Drop filters
-//	Analyzer    live protocol view: filter, latest packet, packet list
+//	Analyzer    live monitor toggle, protocol filter, latest packet, packet list
 //	Network     Overview, Devices, IP Protocols (DHCP/DNS/ARP/IPv6), Connections
-//	Files       disk usage, free space, PCAP browser, export/delete of the last capture
+//	Files       PCAP browser, by-vendor config browser, disk usage, export/delete of the last capture
 //	Diagnostics capture, packet-socket, ring-buffer and storage-guard health information
 //	Display     brightness, color, invert, rotation, startup splash
 //	System      restart, exit, power off
@@ -559,7 +659,6 @@ func newUI(ctl *Controller) *ui {
 		{icon: staticIcon(iconClock), label: "Started", value: func() string { return pcapDisplayTime(currentCapturePath()) }},
 		u.sourceFolder(),
 		u.dropFilterFolder(),
-		u.liveMonitorItem(),
 	}
 
 	section := func(label string, ic *icon, value func() string, children ...*menuItem) *menuItem {

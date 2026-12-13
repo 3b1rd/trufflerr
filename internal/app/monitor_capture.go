@@ -128,7 +128,7 @@ func Run() {
 	}
 	// Startup screens are rendered before the main controller exists.
 	// Apply persisted appearance settings before opening the LCD.
-	applyInitialAppearance(settings.data.Theme, settings.data.InvertColors)
+	applyInitialAppearance(settings.data.Theme, settings.data.InvertColors, settings.data.Monochrome)
 	skipSelectorOnce, consumeErr := settings.consumeInterfaceSelectorSkip()
 	if consumeErr != nil {
 		log.Printf("could not consume one-time interface selector skip; showing selector: %v", consumeErr)
@@ -287,6 +287,7 @@ func Run() {
 	ctl.SetBrightness(settings.data.Brightness)
 	ctl.SetSplashEnabled(settings.data.SplashEnabled)
 	ctl.SetLiveMonitor(!settings.data.LiveMonitorDisabled)
+	ctl.SetMonochrome(settings.data.Monochrome)
 	ctl.SetInvertColors(settings.data.InvertColors)
 	if settings.data.Theme != "" {
 		ctl.SetTheme(settings.data.Theme)

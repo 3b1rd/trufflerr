@@ -31,6 +31,73 @@ const (
 	VendorRootDir = "by-vendor"
 )
 
+// VendorCaptureEntry is one capture reference stored in a vendor .conf file.
+type VendorCaptureEntry struct {
+	Filename string
+	Size     int64
+}
+
+// ListVendorConfigFiles returns the names of flat vendor .conf files in
+// alphabetical order. Directories, symlinks and unrelated files are ignored.
+func ListVendorConfigFiles() ([]string, error) {
+	items, err := os.ReadDir(VendorRootDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read %s: %w", VendorRootDir, err)
+	}
+
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.IsDir() || !strings.EqualFold(filepath.Ext(item.Name()), ".conf") {
+			continue
+		}
+		info, err := item.Info()
+		if err != nil {
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		names = append(names, item.Name())
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// ReadVendorConfig returns the capture references in a flat vendor .conf
+// file. The filename must be a plain .conf basename inside VendorRootDir.
+func ReadVendorConfig(name string) ([]VendorCaptureEntry, error) {
+	if name == "" || filepath.Base(name) != name || !strings.EqualFold(filepath.Ext(name), ".conf") {
+		return nil, fmt.Errorf("invalid vendor config name %q", name)
+	}
+	path := filepath.Join(VendorRootDir, name)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat vendor config %s: %w", name, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("vendor config %s is not a regular file", name)
+	}
+	entries, err := readIndexFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	filenames := make([]string, 0, len(entries))
+	for filename := range entries {
+		filenames = append(filenames, filename)
+	}
+	sort.Strings(filenames)
+
+	result := make([]VendorCaptureEntry, 0, len(filenames))
+	for _, filename := range filenames {
+		result = append(result, VendorCaptureEntry{Filename: filename, Size: entries[filename]})
+	}
+	return result, nil
+}
+
 // EnsureStorageDirs creates the top-level storage directories and migrates
 // the old by-vendor/<Vendor>/index.txt layout to flat by-vendor/<Vendor>.conf
 // files. Migration is safe to repeat and leaves unknown files untouched.

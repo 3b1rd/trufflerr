@@ -244,6 +244,88 @@ func TestFilesFolderShowsFileCountAndUsage(t *testing.T) {
 	u.handle(btnLeft) // Back to Files, selection restored to PCAP files
 }
 
+func TestFilesCanBrowseVendorConfigFilesAndTheirEntries(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(oldWD); err != nil {
+			t.Errorf("restore working directory: %v", err)
+		}
+	})
+	if err := os.MkdirAll("by-vendor", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(storage.PcapDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{"a.pcapng": "capture-a", "b.pcapng": "capture-b"} {
+		if err := os.WriteFile(filepath.Join(storage.PcapDir, name), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configs := map[string]string{
+		"Alpha.conf":   "b.pcapng\t2048\na.pcapng\t1024\n",
+		"Bravo.conf":   "bravo.pcapng\t4096\n",
+		"Charlie.conf": "charlie.pcapng\t512\n",
+		"Delta.conf":   "delta.pcapng\t256\n",
+		"Echo.conf":    "echo.pcapng\t128\n",
+		"Foxtrot.conf": "fox.pcapng\t64\n",
+		"Golf.conf":    "golf.pcapng\t32\n",
+		"Hotel.conf":   "hotel.pcapng\t16\n",
+		"India.conf":   "india.pcapng\t8\n",
+	}
+	for name, contents := range configs {
+		if err := os.WriteFile(filepath.Join("by-vendor", name), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	u, _ := testUI(t)
+	openFolder(t, u, "Files")
+	selectMenuItemByLabel(t, u, "by-vendor")
+	if got := u.items[u.sel].value(); got != "9" {
+		t.Fatalf("by-vendor count = %q, want 9", got)
+	}
+	u.handle(btnPress)
+	assertLabels(t, "by-vendor", u.items,
+		"Back", "Alpha.conf", "Bravo.conf", "Charlie.conf", "Delta.conf", "Echo.conf", "Foxtrot.conf", "Golf.conf", "Hotel.conf", "India.conf")
+	for i := 0; i < 9; i++ {
+		u.handle(btnDown)
+	}
+	if u.top == 0 {
+		t.Fatal("expected the full vendor config list to require scrolling")
+	}
+
+	selectMenuItemByLabel(t, u, "Alpha.conf")
+	u.handle(btnPress)
+	assertLabels(t, "Alpha.conf", u.items, "Back", "a.pcapng", "b.pcapng")
+	if u.items[1].childrenFn == nil && len(u.items[1].children) == 0 {
+		t.Fatal("vendor capture entry should open the corresponding PCAPNG file")
+	}
+	selectMenuItemByLabel(t, u, "a.pcapng")
+	u.handle(btnPress)
+	assertLabels(t, "a.pcapng", u.items, "Back", "Analysis", "Size", "Modified", "Report", "Export report")
+	u.handle(btnLeft)
+	if u.title != "Alpha.conf" {
+		t.Fatalf("back from PCAPNG file opened %q, want Alpha.conf", u.title)
+	}
+	u.handle(btnLeft)
+	if u.title != "by-vendor" {
+		t.Fatalf("back from config opened %q, want by-vendor", u.title)
+	}
+	selectMenuItemByLabel(t, u, "Bravo.conf")
+	u.handle(btnPress)
+	assertLabels(t, "Bravo.conf", u.items, "Back", "bravo.pcapng")
+	if got := u.items[1].value(); got != "MISSING" {
+		t.Fatalf("missing capture status = %q, want MISSING", got)
+	}
+}
+
 func TestPCAPFilesFolderListsAllCaptures(t *testing.T) {
 	oldWD, err := os.Getwd()
 	if err != nil {
@@ -316,7 +398,7 @@ func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
 	}
 
 	openFolder(t, u, "Capture")
-	assertLabels(t, "Capture", u.items, "Back", "Start / Pause", "Save Capture", "Packets", "Started", "Source", "Drop filters", "Live monitor")
+	assertLabels(t, "Capture", u.items, "Back", "Start / Pause", "Save Capture", "Packets", "Started", "Source", "Drop filters")
 	openFolder(t, u, "Source")
 	assertLabels(t, "Source", u.items, "Back", "Interface", "Channels", "Dwell")
 	u.handle(btnLeft)
@@ -325,12 +407,24 @@ func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
 	u.handle(btnLeft)
 	u.handle(btnLeft)
 
+	ctl.SetLiveMonitor(true)
 	openFolder(t, u, "Analyzer")
-	assertLabels(t, "Analyzer", u.items, "Back", "Protocol", "Matched", "Latest Packet", "Packet List", "Session stats")
+	assertLabels(t, "Analyzer", u.items, "Back", "Live monitor", "Protocol", "Matched", "Latest Packet", "Packet List", "Session stats")
+	if !ctl.LiveMonitor() {
+		t.Fatal("live monitor should be enabled before toggling it in Analyzer")
+	}
+	u.items[1].do(actPress)
+	if ctl.LiveMonitor() {
+		t.Fatal("Analyzer live monitor item did not disable live monitor")
+	}
+	u.items[1].do(actPress)
+	if !ctl.LiveMonitor() {
+		t.Fatal("Analyzer live monitor item did not re-enable live monitor")
+	}
 	u.handle(btnLeft)
 
 	openFolder(t, u, "Files")
-	assertLabels(t, "Files", u.items, "Back", "PCAP files", "Last capture", "Disk used", "Free disk")
+	assertLabels(t, "Files", u.items, "Back", "PCAP files", "by-vendor", "Last capture", "Disk used", "Free disk")
 	for _, label := range []string{"Disk used", "Free disk"} {
 		selectMenuItemByLabel(t, u, label)
 		if u.items[u.sel].icon() != iconBars {
@@ -343,7 +437,7 @@ func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
 	u.handle(btnLeft)
 
 	openFolder(t, u, "Display")
-	assertLabels(t, "Display", u.items, "Back", "Brightness", "Color", "Invert colors", "Rotation", "Startup splash")
+	assertLabels(t, "Display", u.items, "Back", "Brightness", "Color", "Monochrome", "Invert colors", "Rotation", "Startup splash")
 	u.handle(btnLeft)
 
 	u.handle(btnLeft)
@@ -422,7 +516,7 @@ func TestDiagnosticsIsSeparateRootMenuItem(t *testing.T) {
 	u, _ := testUI(t)
 	selectMenuItemByLabel(t, u, "Files")
 	u.handle(btnPress)
-	assertLabels(t, "Files", u.items, "Back", "PCAP files", "Last capture", "Disk used", "Free disk")
+	assertLabels(t, "Files", u.items, "Back", "PCAP files", "by-vendor", "Last capture", "Disk used", "Free disk")
 	u.handle(btnLeft)
 	selectMenuItemByLabel(t, u, "Diagnostics")
 	u.handle(btnPress)
@@ -820,6 +914,16 @@ func TestAnalyzerProtocolFilterAndAppearanceColorMenu(t *testing.T) {
 	if got := ctl.Theme(); got != "Green" {
 		t.Fatalf("theme = %q, want Green", got)
 	}
+	selectMenuItemByLabel(t, u, "Monochrome")
+	if got := u.items[u.sel].value(); got != "OFF" {
+		t.Fatalf("initial monochrome setting = %q, want OFF", got)
+	}
+	u.handle(btnPress)
+	if got := u.items[u.sel].value(); got != "ON" || !ctl.Settings().Monochrome {
+		t.Fatalf("monochrome setting = %q, persisted=%v; want ON", got, ctl.Settings().Monochrome)
+	}
+	u.handle(btnPress)
+
 	selectMenuItemByLabel(t, u, "Invert colors")
 	if got := u.items[u.sel].value(); got != "OFF" {
 		t.Fatalf("initial invert setting = %q, want OFF", got)
@@ -1123,8 +1227,14 @@ func TestSessionAndWiFiMenusRenderLiveData(t *testing.T) {
 	for _, it := range u.items {
 		labels = append(labels, it.label)
 	}
-	if !strings.Contains(strings.Join(labels, ","), "Summary") {
+	joined := strings.Join(labels, ",")
+	if !strings.Contains(joined, "Summary") {
 		t.Fatalf("session stats lack a Summary section: %v", labels)
+	}
+	for _, removed := range []string{"Since", "Live monitor"} {
+		if strings.Contains(joined, removed) {
+			t.Fatalf("Session stats still contains %q: %v", removed, labels)
+		}
 	}
 	u.handle(btnLeft)
 	u.handle(btnLeft)

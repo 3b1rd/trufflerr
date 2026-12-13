@@ -108,6 +108,44 @@ func TestRemoveCaptureFromFlatVendorConfigs(t *testing.T) {
 	}
 }
 
+func TestListAndReadVendorConfigFiles(t *testing.T) {
+	withWorkingDir(t)
+	if err := os.MkdirAll(VendorRootDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(VendorRootDir, "Zeta.conf"), []byte("z.pcapng\t30\na.pcapng\t10\nmalformed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(VendorRootDir, "Alpha.conf"), []byte("b.pcapng\t20\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(VendorRootDir, "ignored.txt"), []byte("ignored"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(VendorRootDir, "Folder.conf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	names, err := ListVendorConfigFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(names, "|"), "Alpha.conf|Zeta.conf"; got != want {
+		t.Fatalf("vendor config files = %q, want %q", got, want)
+	}
+
+	entries, err := ReadVendorConfig("Zeta.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0] != (VendorCaptureEntry{Filename: "a.pcapng", Size: 10}) || entries[1] != (VendorCaptureEntry{Filename: "z.pcapng", Size: 30}) {
+		t.Fatalf("vendor config entries = %#v", entries)
+	}
+	if _, err := ReadVendorConfig("../outside.conf"); err == nil {
+		t.Fatal("expected path traversal name to be rejected")
+	}
+}
+
 func TestSanitizeVendorFileName(t *testing.T) {
 	for input, want := range map[string]string{
 		"TP-Link Technologies": "TP_Link_Technologies",

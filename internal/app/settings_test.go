@@ -20,6 +20,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 		Channels:                  []int{1, 6, 11},
 		DwellMS:                   350,
 		Brightness:                60,
+		Monochrome:                true,
 		Filter: FilterConfig{
 			DropAck: true, DropRTS: true, DropCTS: false,
 			DropBlockAck: true, DropNullData: false, MinDot11Len: 26,
@@ -54,6 +55,37 @@ func TestLegacySettingsDefaultSplashEnabled(t *testing.T) {
 	}
 	if got, want := store.snapshot().Brightness, lcdBrightnessMax; got != want {
 		t.Fatalf("legacy settings brightness = %d, want default %d", got, want)
+	}
+	if store.snapshot().Monochrome {
+		t.Fatal("legacy settings without monochrome should keep monochrome disabled")
+	}
+}
+
+func TestLegacyColorIntensitySettingIsIgnored(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trufflerr.json")
+	if err := os.WriteFile(path, []byte(`{"color_intensity":0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.snapshot().Monochrome {
+		t.Fatal("legacy color intensity must not implicitly enable monochrome")
+	}
+}
+
+func TestMonochromeSettingLoads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trufflerr.json")
+	if err := os.WriteFile(path, []byte(`{"monochrome":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !store.snapshot().Monochrome {
+		t.Fatal("saved monochrome setting should be enabled")
 	}
 }
 
@@ -216,6 +248,69 @@ func TestApplyInitialThemeUsesSavedPaletteForStartup(t *testing.T) {
 	}
 }
 
+func TestControllerMonochromePersistsAndTracksThemeChanges(t *testing.T) {
+	t.Cleanup(func() { applyTheme("Teal") })
+	ctl := newController("wlan0", []int{1, 6, 11}, 300000000, FilterConfig{})
+	var changes int
+	ctl.SetOnChange(func() { changes++ })
+	if ctl.Monochrome() {
+		t.Fatal("monochrome should be disabled by default")
+	}
+	if !ctl.SetMonochrome(true) {
+		t.Fatal("expected monochrome to be enabled")
+	}
+	if !ctl.Monochrome() || !ctl.Settings().Monochrome {
+		t.Fatal("monochrome should be enabled and persisted")
+	}
+	if got, want := colTeal, rgb565(255, 255, 255); got != want {
+		t.Fatalf("monochrome accent = %#x, want white %#x", got, want)
+	}
+	if got, want := colTealDim, rgb565(255, 255, 255); got != want {
+		t.Fatalf("monochrome muted accent = %#x, want white %#x", got, want)
+	}
+	if got, want := colSel, rgb565(24, 24, 24); got != want {
+		t.Fatalf("monochrome selection = %#x, want neutral gray %#x", got, want)
+	}
+	if got, want := colHeader, rgb565(12, 12, 12); got != want {
+		t.Fatalf("monochrome header = %#x, want neutral dark gray %#x", got, want)
+	}
+	ctl.SetTheme("Blue")
+	if got, want := colTeal, rgb565(255, 255, 255); got != want {
+		t.Fatalf("theme change should retain monochrome: got %#x want %#x", got, want)
+	}
+	if !ctl.SetMonochrome(false) {
+		t.Fatal("expected monochrome to be disabled")
+	}
+	if got, want := colTeal, palettes["Blue"].accent; got != want {
+		t.Fatalf("disabling monochrome should restore palette: got %#x want %#x", got, want)
+	}
+	if !ctl.SetInvertColors(true) {
+		t.Fatal("expected color inversion to be enabled")
+	}
+	wantInverted := ^palettes["Blue"].accent
+	if got := colTeal; got != wantInverted {
+		t.Fatalf("inverted accent = %#x, want %#x", got, wantInverted)
+	}
+	if changes != 4 {
+		t.Fatalf("settings change notifications = %d, want 4", changes)
+	}
+}
+
+func TestApplyInitialAppearanceIncludesSavedMonochrome(t *testing.T) {
+	t.Cleanup(func() { applyTheme("Teal") })
+	applyInitialAppearance("Amber", false, true)
+	if got, want := colTeal, rgb565(255, 255, 255); got != want {
+		t.Fatalf("startup monochrome accent = %#x, want white %#x", got, want)
+	}
+	if got, want := colSel, rgb565(24, 24, 24); got != want {
+		t.Fatalf("startup monochrome selection = %#x, want neutral gray %#x", got, want)
+	}
+	applyInitialAppearance("Amber", false, false)
+	if got, want := colTeal, palettes["Amber"].accent; got != want {
+		t.Fatalf("startup color accent = %#x, want %#x", got, want)
+	}
+}
+
 func TestControllerInvertColorsPersistsAndTracksThemeChanges(t *testing.T) {
 	ctl := newController("wlan0", []int{1, 6, 11}, 300000000, FilterConfig{})
 	var changes int
@@ -253,7 +348,7 @@ func TestControllerInvertColorsPersistsAndTracksThemeChanges(t *testing.T) {
 
 func TestApplyInitialAppearanceIncludesSavedInversion(t *testing.T) {
 	t.Cleanup(func() { applyTheme("Teal") })
-	applyInitialAppearance("Green", true)
+	applyInitialAppearance("Green", true, false)
 	if got, want := colBG, ^palettes["Green"].bg; got != want {
 		t.Fatalf("startup background = %#x, want inverted Green %#x", got, want)
 	}
