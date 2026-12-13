@@ -1,7 +1,7 @@
 # Trufflerr
 
 <p align="center">
-  <img src="assets/trufflerr.jpg" alt="Trufflerr project logo: Go Gopher with a yellow megaphone">
+  <img src="assets/trufflerr-logo.jpg" alt="Trufflerr project logo: Go Gopher with a yellow megaphone" width="220">
 </p>
 
 <p align="center">
