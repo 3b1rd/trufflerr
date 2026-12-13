@@ -45,5 +45,9 @@ Trufflerr runs on Linux and is designed for compact Raspberry Pi devices, includ
 Trufflerr starts idle and does not record until capture is explicitly started by the operator. The LCD is optional when using a deployment that does not require the on-device controls.
 
 ## Credits
+<p align="center">
+  <img src="assets/ultra-wide.png" alt="Wide Trufflerr project logo">
+</p>
+
 
 The Go Gopher character featured in the Trufflerr logo and startup artwork was created by **Renee French** and is licensed under [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/). This attribution applies to the artwork and is separate from Trufflerr's software license.
