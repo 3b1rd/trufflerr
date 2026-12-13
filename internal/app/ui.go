@@ -82,6 +82,7 @@ type ui struct {
 	networkCounts          [6]int
 	networkInterfaceFilter string
 	filterMode             string
+	apSort                 APSort
 	key3RestartAt          time.Time
 }
 
@@ -377,6 +378,7 @@ func (u *ui) analyzerItems() []*menuItem {
 		{icon: staticIcon(iconBars), label: "Matched", value: func() string { return formatCount(packetCount(u.filterMode)) }},
 		folder("Latest Packet", iconBars, u.packetDetailItems()...),
 		u.packetListFolder(),
+		u.sessionFolder(),
 	}
 }
 
@@ -557,6 +559,7 @@ func newUI(ctl *Controller) *ui {
 		{icon: staticIcon(iconClock), label: "Started", value: func() string { return pcapDisplayTime(currentCapturePath()) }},
 		u.sourceFolder(),
 		u.dropFilterFolder(),
+		u.liveMonitorItem(),
 	}
 
 	section := func(label string, ic *icon, value func() string, children ...*menuItem) *menuItem {
@@ -577,18 +580,6 @@ func newUI(ctl *Controller) *ui {
 	return u
 }
 
-type captureSummaryCache struct {
-	path string
-	once sync.Once
-	data captureSummary
-	err  error
-}
-
-func (c *captureSummaryCache) load() (captureSummary, error) {
-	c.once.Do(func() { c.data, c.err = summarizeCapture(c.path) })
-	return c.data, c.err
-}
-
 func (u *ui) captureFilesFolder() *menuItem {
 	item := folder("PCAP files", iconFolder)
 	item.value = func() string {
@@ -605,58 +596,7 @@ func (u *ui) captureFilesFolder() *menuItem {
 		}
 		children := make([]*menuItem, 0, len(files))
 		for _, file := range files {
-			cache := &captureSummaryCache{path: file.Path}
-			// File rows are already opened with OK:open. Hide folder()'s
-			// right-aligned OPEN value so it cannot collide with long PCAP names.
-			fileItem := folder(compactLCDValue(file.Name, 23), iconFolder,
-				&menuItem{icon: staticIcon(iconBars), label: "Packets", value: func() string {
-					summary, err := cache.load()
-					if err != nil {
-						return "ERR"
-					}
-					return formatCount(summary.Packets)
-				}},
-				&menuItem{icon: staticIcon(iconFolder), label: "Size", value: func() string {
-					summary, err := cache.load()
-					if err != nil {
-						return "ERR"
-					}
-					return formatStorageBytes(summary.Bytes)
-				}},
-				&menuItem{icon: staticIcon(iconClock), label: "Modified", value: func() string { return file.ModTime.Format("01-02 15:04") }},
-				&menuItem{icon: staticIcon(iconFilter), label: "Last proto", value: func() string {
-					summary, err := cache.load()
-					if err != nil {
-						return "ERR"
-					}
-					if !summary.HasLast {
-						return "n/a"
-					}
-					return summary.Latest.Protocol
-				}},
-				&menuItem{icon: staticIcon(iconWifi), label: "Source", value: func() string {
-					summary, err := cache.load()
-					if err != nil {
-						return "ERR"
-					}
-					if !summary.HasLast {
-						return "n/a"
-					}
-					return packetEndpoint(summary.Latest.SourceIP, summary.Latest.SourceMAC)
-				}},
-				&menuItem{icon: staticIcon(iconWifi), label: "Destination", value: func() string {
-					summary, err := cache.load()
-					if err != nil {
-						return "ERR"
-					}
-					if !summary.HasLast {
-						return "n/a"
-					}
-					return packetEndpoint(summary.Latest.DestIP, summary.Latest.DestMAC)
-				}},
-			)
-			fileItem.value = nil
-			children = append(children, fileItem)
+			children = append(children, u.captureFileItem(file))
 		}
 		return children
 	}
@@ -761,27 +701,42 @@ func (u *ui) networkOverviewItems(ctl *Controller) []*menuItem {
 			{icon: staticIcon(iconFilter), label: "Last protocol", value: latest(func(p PacketInfo) string { return p.Protocol })},
 		}
 	}
-	strongest := func(field func(networkObservation) string) func() string {
+	strongest := func(field func(APRecord) string) func() string {
 		return func() string {
-			_, best, ok := networkOverviewSnapshot()
-			return waiting(ok, func() string { return field(best) })
+			aps := liveAPs.Snapshot(APSortSignal)
+			if len(aps) == 0 {
+				return "waiting"
+			}
+			return field(aps[0])
 		}
 	}
 	return []*menuItem{
-		{icon: staticIcon(iconBars), label: "Networks", value: func() string {
-			count, _, _ := networkOverviewSnapshot()
-			return strconv.Itoa(count)
-		}},
-		{icon: staticIcon(iconWifi), label: "Strongest", value: strongest(func(best networkObservation) string {
-			name := best.SSID
-			if name == "" || name == "<hidden>" || name == "<no-ssid-tag>" {
-				name = best.BSSID
+		{icon: staticIcon(iconBars), label: "Networks", value: func() string { return strconv.Itoa(liveAPs.Len()) }},
+		{icon: staticIcon(iconWifi), label: "Strongest", value: strongest(func(best APRecord) string {
+			if best.Hidden {
+				return best.BSSID
 			}
-			return name
+			return best.SSID
 		})},
-		{icon: staticIcon(iconRadio), label: "Best RSSI", value: strongest(func(best networkObservation) string {
+		{icon: staticIcon(iconRadio), label: "Best RSSI", value: strongest(func(best APRecord) string {
 			return fmt.Sprintf("%d dBm", best.RSSI)
 		})},
+		{icon: staticIcon(iconRadio), label: "Busiest channel", value: func() string {
+			load := channelOccupancy(liveAPs.Snapshot(APSortSignal))
+			if len(load) == 0 {
+				return "waiting"
+			}
+			return fmt.Sprintf("%d (%d APs)", load[0].Channel, load[0].Packets)
+		}},
+		{icon: staticIcon(iconFilter), label: "Open networks", value: func() string {
+			open := 0
+			for _, ap := range liveAPs.Snapshot(APSortSignal) {
+				if ap.Security == secOpen {
+					open++
+				}
+			}
+			return strconv.Itoa(open)
+		}},
 	}
 }
 

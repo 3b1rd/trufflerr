@@ -544,6 +544,19 @@ func (c *Controller) SetSplashEnabled(enabled bool) bool {
 	return changed
 }
 
+// LiveMonitor reports whether idle (not recording) frames are analysed in
+// memory for the Analyzer, Session and Wi-Fi views.
+func (c *Controller) LiveMonitor() bool { return liveMonitorEnabled() }
+
+// SetLiveMonitor toggles idle in-memory analysis and persists the choice.
+func (c *Controller) SetLiveMonitor(enabled bool) bool {
+	changed := liveMonitorOff.Swap(!enabled) == enabled
+	if changed {
+		c.notifyChange()
+	}
+	return changed
+}
+
 func (c *Controller) CycleRotation(dir int) int {
 	if dir == 0 {
 		return c.Rotation()
@@ -623,6 +636,8 @@ func (c *Controller) Settings() AppSettings {
 		Rotation:      normalizeRotation(c.rotation),
 		Brightness:    normalizeBrightness(c.brightness),
 		SplashEnabled: c.splashEnabled,
+
+		LiveMonitorDisabled: !liveMonitorEnabled(),
 	}
 }
 

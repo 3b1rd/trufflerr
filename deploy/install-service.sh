@@ -24,7 +24,7 @@ else
   SERVICE_WAS_ACTIVE=0
 fi
 
-if ! "$PWM_SETUP"; then
+if ! sh "$PWM_SETUP"; then
   if [ "$SERVICE_WAS_ACTIVE" -eq 1 ]; then
     systemctl start trufflerr.service || true
   fi

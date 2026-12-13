@@ -58,7 +58,7 @@ GOMAXPROCS=1 CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 GOTOOLCHAIN=local \
   -o build/trufflerr ./cmd/trufflerr
 
 printf 'Installing binary and systemd service...\n'
-BINARY=build/trufflerr ./deploy/install-service.sh
+BINARY=build/trufflerr sh ./deploy/install-service.sh
 systemctl restart trufflerr.service
 if ! systemctl is-active --quiet trufflerr.service; then
   journalctl -u trufflerr.service -n 40 --no-pager || true

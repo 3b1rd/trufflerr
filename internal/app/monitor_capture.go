@@ -80,6 +80,7 @@ var (
 	ringFlag       = flag.Bool("ring", true, "capture via TPACKET_V3 mmap ring instead of per-packet recvfrom (set false if it misbehaves — see ring.go)")
 	maxFileMiBFlag = flag.Int("max-file-mib", 128, "maximum size of each PCAPNG segment in MiB (0 disables splitting)")
 	minFreeMiBFlag = flag.Int("min-free-mib", 256, "minimum free disk space in MiB before capture pauses (0 disables the guard)")
+	verboseFlag    = flag.Bool("verbose", stdoutIsTerminal(), "print one console line per beacon (default: only when stdout is a terminal, so the systemd journal is not flooded)")
 	versionFlag    = flag.Bool("version", false, "print version and exit")
 )
 
@@ -91,6 +92,12 @@ var (
 	globalIndexDB          *storage.IndexDB
 	activeCaptureInterface string
 )
+
+// stdoutIsTerminal reports whether stdout is an interactive terminal.
+func stdoutIsTerminal() bool {
+	_, err := unix.IoctlGetTermios(int(os.Stdout.Fd()), unix.TCGETS)
+	return err == nil
+}
 
 const ethPAll = 0x0003 // ETH_P_ALL: catch every frame on the interface
 
@@ -279,6 +286,7 @@ func Run() {
 	ctl.SetRotation(settings.data.Rotation)
 	ctl.SetBrightness(settings.data.Brightness)
 	ctl.SetSplashEnabled(settings.data.SplashEnabled)
+	ctl.SetLiveMonitor(!settings.data.LiveMonitorDisabled)
 	ctl.SetInvertColors(settings.data.InvertColors)
 	if settings.data.Theme != "" {
 		ctl.SetTheme(settings.data.Theme)
@@ -503,10 +511,12 @@ func parseChannels(s string) ([]int, error) {
 // bpf_filter.go; -drop=none -minlen=0 restores record-everything.)
 func handleFrame(frame []byte) {
 	frameMu.Lock()
-	defer frameMu.Unlock()
 	if !captureRunning.Load() || pcapWriter == nil {
+		frameMu.Unlock()
+		observeLiveWiFi(frame) // memory-only; never recorded or persisted
 		return
 	}
+	defer frameMu.Unlock()
 	recorded := false
 	if err := writeCapturePacketLocked(frame); err != nil {
 		if errors.Is(err, errCaptureStorageLow) {
@@ -531,19 +541,25 @@ func handleFrame(frame []byte) {
 	}
 
 	rssi, hasRSSI := extractRSSI(frame[:rtLen])
+	freq, _ := extractRadiotapFrequency(frame[:rtLen])
 	if recorded {
-		info := observeCapturedFrame(frame, rtLen, rssi, hasRSSI, int(atomic.LoadInt32(&currentChannel)))
+		channel := channelFromFrequency(freq)
+		if channel == 0 {
+			channel = int(atomic.LoadInt32(&currentChannel))
+		}
+		info := observeCapturedFrame(frame, rtLen, rssi, hasRSSI, channel)
 		observeNetworkPacket(info, activeCaptureInterface, capturePath)
 	}
 	d := frame[rtLen:]
 	if len(d) < 2 {
 		return
 	}
+	observeWiFiInventory(d, rssi, freq)
 	fc := binary.LittleEndian.Uint16(d[0:2])
 	frameType := (fc >> 2) & 0x3
 	switch frameType {
 	case frameTypeMgmt:
-		parse80211(d, rssi)
+		parse80211(d, rssi, freq)
 	case frameTypeData:
 		parseDataFrame(d, rssi)
 	}
@@ -562,10 +578,12 @@ func enablePacketPromiscuous(fd, ifindex int) error {
 // the decoder; protocol filters affect only the analyzer view.
 func handleEthernetFrame(frame []byte) {
 	frameMu.Lock()
-	defer frameMu.Unlock()
 	if !captureRunning.Load() || pcapWriter == nil {
+		frameMu.Unlock()
+		observeLiveEthernet(frame) // memory-only; never recorded or persisted
 		return
 	}
+	defer frameMu.Unlock()
 	if err := writeCapturePacketLocked(frame); err != nil {
 		if errors.Is(err, errCaptureStorageLow) {
 			captureRunning.Store(false)
@@ -646,7 +664,7 @@ const (
 	subtypeProbeResp = 0x05
 )
 
-func parse80211(d []byte, rssi int8) {
+func parse80211(d []byte, rssi int8, freqMHz int) {
 	if len(d) < 24 {
 		return
 	}
@@ -665,7 +683,10 @@ func parse80211(d []byte, rssi int8) {
 	// Fixed params for beacon/probe-resp: timestamp(8)+interval(2)+caps(2) = 12 bytes
 	tagged := d[24+12:]
 	ssid := parseSSID(tagged)
-	ch := atomic.LoadInt32(&currentChannel)
+	ch := int32(channelFromFrequency(freqMHz))
+	if ch == 0 {
+		ch = atomic.LoadInt32(&currentChannel)
+	}
 
 	var bssidArr [6]byte
 	copy(bssidArr[:], bssid)
@@ -678,8 +699,10 @@ func parse80211(d []byte, rssi int8) {
 	observeNetwork(bssidArr, ssid, vendor, ch, rssi)
 	globalIndexDB.RecordNetworkSighting(bssidArr, ssid, vendor, ch, rssi, capturePath)
 
-	fmt.Printf("ch=%-3d BSSID=%02x:%02x:%02x:%02x:%02x:%02x vendor=%-24q SSID=%-20q RSSI=%d subtype=%#x\n",
-		ch, bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], vendor, ssid, rssi, subtype)
+	if *verboseFlag {
+		fmt.Printf("ch=%-3d BSSID=%02x:%02x:%02x:%02x:%02x:%02x vendor=%-24q SSID=%-20q RSSI=%d subtype=%#x\n",
+			ch, bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5], vendor, ssid, rssi, subtype)
+	}
 }
 
 // parseSSID looks for tag 0 (SSID) among the tagged parameters.

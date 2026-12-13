@@ -18,6 +18,7 @@ func (u *ui) networkItems() []*menuItem {
 	return []*menuItem{
 		u.networkInterfaceFilterItem(),
 		folder("Overview", iconWifi, u.networkOverviewItems(u.ctl)...),
+		u.wifiFolder(),
 		u.deviceExplorerFolder(),
 		folder("IP Protocols", iconEthernet, u.dhcpFolder(), u.dnsFolder(), u.arpFolder(), u.ipv6Folder()),
 		u.connectionsFolder(),

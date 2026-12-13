@@ -214,10 +214,32 @@ func TestFilesFolderShowsFileCountAndUsage(t *testing.T) {
 	if u.title != "saved.pcapng" {
 		t.Fatalf("selected file title = %q, want saved.pcapng", u.title)
 	}
-	u.handle(btnDown) // Packets
-	if got := u.items[u.sel].value(); got != "1" {
-		t.Errorf("saved capture packet count = %q, want 1", got)
+	u.handle(btnDown) // Analysis status (background job)
+	if u.items[u.sel].label != "Analysis" {
+		t.Fatalf("first file row = %q, want Analysis", u.items[u.sel].label)
 	}
+	deadline := time.Now().Add(5 * time.Second)
+	for u.items[u.sel].value() != "READY" {
+		if time.Now().After(deadline) {
+			t.Fatalf("analysis never finished, status %q", u.items[u.sel].value())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	u.handle(btnDown)  // Size
+	u.handle(btnDown)  // Modified
+	u.handle(btnDown)  // Report
+	u.handle(btnPress) // open the report sections
+	if len(u.items) < 3 || u.items[1].label != "File" || u.items[2].label != "Summary" {
+		t.Fatalf("report sections = %#v", u.items)
+	}
+	u.handle(btnDown)
+	u.handle(btnDown)  // Summary
+	u.handle(btnPress) // its rows
+	if u.items[1].label != "Packets" || u.items[1].value() != "1" {
+		t.Errorf("saved capture packet count = %q, want 1", u.items[1].value())
+	}
+	u.handle(btnLeft) // Back to the sections
+	u.handle(btnLeft) // Back to the file
 	u.handle(btnLeft) // Back to PCAP files
 	u.handle(btnLeft) // Back to Files, selection restored to PCAP files
 }
@@ -294,7 +316,7 @@ func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
 	}
 
 	openFolder(t, u, "Capture")
-	assertLabels(t, "Capture", u.items, "Back", "Start / Pause", "Save Capture", "Packets", "Started", "Source", "Drop filters")
+	assertLabels(t, "Capture", u.items, "Back", "Start / Pause", "Save Capture", "Packets", "Started", "Source", "Drop filters", "Live monitor")
 	openFolder(t, u, "Source")
 	assertLabels(t, "Source", u.items, "Back", "Interface", "Channels", "Dwell")
 	u.handle(btnLeft)
@@ -304,7 +326,7 @@ func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
 	u.handle(btnLeft)
 
 	openFolder(t, u, "Analyzer")
-	assertLabels(t, "Analyzer", u.items, "Back", "Protocol", "Matched", "Latest Packet", "Packet List")
+	assertLabels(t, "Analyzer", u.items, "Back", "Protocol", "Matched", "Latest Packet", "Packet List", "Session stats")
 	u.handle(btnLeft)
 
 	openFolder(t, u, "Files")
@@ -895,7 +917,7 @@ func TestNetworkMenuIncludesIntelligenceAndInterfaceFilter(t *testing.T) {
 	}
 
 	openFolder(t, u, "Network")
-	wantItems := []string{"Back", "Interface filter", "Overview", "Devices", "IP Protocols", "Connections"}
+	wantItems := []string{"Back", "Interface filter", "Overview", "Wi-Fi APs", "Devices", "IP Protocols", "Connections"}
 	if len(u.items) != len(wantItems) {
 		t.Fatalf("Network menu has %d items, want %d: %#v", len(u.items), len(wantItems), u.items)
 	}
@@ -1076,4 +1098,46 @@ func TestRenderStressPNG(t *testing.T) {
 	u.handle(btnLeft)
 	openFolder(t, u, "Analyzer", "Packet List")
 	save("stress_packets.png")
+}
+
+func TestSessionAndWiFiMenusRenderLiveData(t *testing.T) {
+	liveSession.reset()
+	liveAPs.Reset()
+	t.Cleanup(func() { liveSession.reset(); liveAPs.Reset() })
+	u, _ := testUI(t)
+
+	openFolder(t, u, "Analyzer")
+	openFolder(t, u, "Session stats")
+	if u.items[len(u.items)-1].label != "No traffic yet" {
+		t.Fatalf("empty session should say so: %#v", u.items)
+	}
+	u.handle(btnLeft)
+	u.handle(btnLeft)
+
+	liveSession.add(PacketInfo{At: time.Now(), Length: 100, Protocol: "TCP", SourceIP: "10.0.0.1", DestIP: "10.0.0.2"})
+	liveAPs.ObserveBeacon(testBeacon(testBSSID, 0, testIE(0, []byte("LabNet")...)), -48, 2412, 0, time.Now())
+
+	openFolder(t, u, "Analyzer")
+	openFolder(t, u, "Session stats")
+	labels := []string{}
+	for _, it := range u.items {
+		labels = append(labels, it.label)
+	}
+	if !strings.Contains(strings.Join(labels, ","), "Summary") {
+		t.Fatalf("session stats lack a Summary section: %v", labels)
+	}
+	u.handle(btnLeft)
+	u.handle(btnLeft)
+
+	openFolder(t, u, "Network")
+	openFolder(t, u, "Wi-Fi APs")
+	found := false
+	for _, it := range u.items {
+		if it.label == "LabNet" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("access point missing from the Wi-Fi list")
+	}
 }

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/binary"
 	"fmt"
 	"io"
 	"log"
@@ -159,9 +158,9 @@ func atomicStorePacketsZero() {
 	atomic.StoreUint64(&packetsWritten, 0)
 }
 
-// summarizeCapture scans pcapng Enhanced Packet Blocks. It reads no payload
-// beyond the packet bytes stored in each block and is used only when a file
-// is explicitly opened from the LCD menu.
+// summarizeCapture returns packet count, size and the last decodable packet.
+// It shares the streaming reader with the full analysis, so there is exactly
+// one PCAPNG parser for reading.
 func summarizeCapture(path string) (captureSummary, error) {
 	var summary captureSummary
 	f, err := os.Open(path)
@@ -174,68 +173,25 @@ func summarizeCapture(path string) (captureSummary, error) {
 		return summary, err
 	}
 	summary.Bytes = info.Size()
-	linkTypes := make(map[uint32]uint16)
-	nextInterfaceID := uint32(0)
+	reader := newPcapngReader(f)
 	for {
-		var header [8]byte
-		_, err := io.ReadFull(f, header[:])
+		pkt, err := reader.Next()
 		if err == io.EOF {
-			break
+			return summary, nil
 		}
 		if err != nil {
-			return summary, fmt.Errorf("read pcapng block header: %w", err)
+			return summary, err
 		}
-		blockType := binary.LittleEndian.Uint32(header[:4])
-		blockLen := binary.LittleEndian.Uint32(header[4:8])
-		if blockLen < 12 || blockLen > 64*1024*1024 {
-			return summary, fmt.Errorf("invalid pcapng block length %d", blockLen)
-		}
-		rest := make([]byte, int(blockLen)-8)
-		if _, err := io.ReadFull(f, rest); err != nil {
-			return summary, fmt.Errorf("read pcapng block: %w", err)
-		}
-		if binary.LittleEndian.Uint32(rest[len(rest)-4:]) != blockLen {
-			return summary, fmt.Errorf("pcapng block length trailer mismatch")
-		}
-		body := rest[:len(rest)-4]
-		if blockType == blockTypeIDB {
-			if len(body) < 8 {
-				return summary, fmt.Errorf("short interface description block")
-			}
-			linkTypes[nextInterfaceID] = binary.LittleEndian.Uint16(body[0:2])
-			nextInterfaceID++
-			continue
-		}
-		if blockType != blockTypeEPB {
-			continue
-		}
-		if len(body) < 20 {
-			return summary, fmt.Errorf("short enhanced packet block")
-		}
-		capLen := int(binary.LittleEndian.Uint32(body[12:16]))
-		if capLen < 0 || capLen > len(body)-20 {
-			return summary, fmt.Errorf("invalid captured packet length %d", capLen)
-		}
-		frame := body[20 : 20+capLen]
-		interfaceID := binary.LittleEndian.Uint32(body[0:4])
-		linkType := linkTypes[interfaceID]
 		summary.Packets++
-		switch linkType {
+		switch pkt.LinkType {
 		case linkTypeIEEE80211Radiotap:
-			if len(frame) >= 8 && frame[0] == 0 {
-				rtLen := int(binary.LittleEndian.Uint16(frame[2:4]))
-				if rtLen >= 8 && rtLen <= len(frame) {
-					rssi, hasRSSI := extractRSSI(frame[:rtLen])
-					summary.Latest = decodePacketInfo(frame, rtLen, rssi, hasRSSI, 0)
-					summary.HasLast = true
-				}
+			if p, ok := (frameDecoder{}).decodeWiFi(pkt.Data, 0, pkt.Time); ok {
+				summary.Latest, summary.HasLast = p, true
 			}
 		case linkTypeEthernet:
-			if len(frame) >= 14 {
-				summary.Latest = decodeEthernetPacketInfo(frame)
-				summary.HasLast = true
+			if len(pkt.Data) >= 14 {
+				summary.Latest, summary.HasLast = decodeEthernetPacketInfo(pkt.Data), true
 			}
 		}
 	}
-	return summary, nil
 }

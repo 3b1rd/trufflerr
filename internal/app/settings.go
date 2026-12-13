@@ -21,6 +21,7 @@ type AppSettings struct {
 	InvertColors              bool         `json:"invert_colors,omitempty"`
 	Rotation                  int          `json:"rotation,omitempty"`
 	SplashEnabled             bool         `json:"splash_enabled"`
+	LiveMonitorDisabled       bool         `json:"live_monitor_disabled,omitempty"`
 	SkipInterfaceSelectorOnce bool         `json:"skip_interface_selector_once,omitempty"`
 }
 

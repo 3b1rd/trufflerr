@@ -192,12 +192,14 @@ func resetPacketLedger() {
 func observeCapturedFrame(frame []byte, radiotapLen int, rssi int8, hasRSSI bool, channel int) PacketInfo {
 	info := decodePacketInfo(frame, radiotapLen, rssi, hasRSSI, channel)
 	livePacketLedger.add(info)
+	liveSession.add(info)
 	return info
 }
 
 func observeCapturedEthernetFrame(frame []byte) PacketInfo {
 	info := decodeEthernetPacketInfo(frame)
 	livePacketLedger.add(info)
+	liveSession.add(info)
 	observeEthernetOverview(info)
 	return info
 }

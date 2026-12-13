@@ -14,7 +14,7 @@
   <img alt="Target" src="https://img.shields.io/badge/target-ARMv6-success">
   <img alt="Capture" src="https://img.shields.io/badge/capture-Wi--Fi%20%2B%20Ethernet-blue">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Release" src="https://img.shields.io/badge/release-0.0.0.5-orange">
+  <img alt="Release" src="https://img.shields.io/badge/release-0.0.0.6-orange">
 </p>
 
 Trufflerr turns a small Linux device into a self-contained packet-capture appliance. Capture 802.11 traffic through a compatible Wi-Fi adapter in monitor mode, or collect Ethernet frames from a wired interface. Review packets and network activity on the device, and save recordings as standard PCAPNG files.
@@ -24,6 +24,7 @@ Trufflerr turns a small Linux device into a self-contained packet-capture applia
 - **Wi-Fi and Ethernet capture** — monitor-mode Wi-Fi capture with radiotap and channel hopping, alongside wired network capture.
 - **Live packet analyzer** — filter by protocol, inspect packet details, and view HEX/ASCII data.
 - **Network Intelligence** — discover devices and explore DHCPv4/v6, DNS, ARP, IPv6 Neighbor Discovery, and TCP/UDP conversations.
+- **Live and file analysis** — session statistics, a passive Wi-Fi access point survey (SSID, channel, security, signal, stations) and full per-file reports with text/JSON export; works while idle and on any saved capture. See [Capture Analysis](https://github.com/3b1rd/trufflerr/wiki/Capture-Analysis).
 - **PCAPNG file management** — browse, save, and export captures directly from the device.
 - **Capture diagnostics** — monitor packet counters, drops, write errors, recording status, and storage health.
 - **Local network history** — retain observed devices and protocol activity locally, with MAC vendor lookup from an embedded OUI database.

@@ -44,6 +44,7 @@ type PcapNGWriter struct {
 	w        *bufio.Writer
 	linkType uint16
 	size     int64
+	scratch  [28]byte // reused header/trailer storage: keeps WritePacket allocation-free
 }
 
 // NewPcapNGWriter creates path, writes the Section Header Block and
@@ -101,20 +102,40 @@ func (pw *PcapNGWriter) writeIDB(linkType uint16) error {
 // interface this writer describes).
 func (pw *PcapNGWriter) WritePacket(ts time.Time, frame []byte) error {
 	usec := uint64(ts.UnixMicro())
-	tsHigh := uint32(usec >> 32)
-	tsLow := uint32(usec & 0xFFFFFFFF)
-
 	padded := (len(frame) + 3) &^ 3 // round up to a multiple of 4
+	totalLen := uint32(32 + padded)
 
-	body := make([]byte, 20+padded)             // zero-filled, so padding bytes are already correct
-	binary.LittleEndian.PutUint32(body[0:4], 0) // interface id
-	binary.LittleEndian.PutUint32(body[4:8], tsHigh)
-	binary.LittleEndian.PutUint32(body[8:12], tsLow)
-	binary.LittleEndian.PutUint32(body[12:16], uint32(len(frame))) // captured length
-	binary.LittleEndian.PutUint32(body[16:20], uint32(len(frame))) // original length
-	copy(body[20:], frame)
-
-	return pw.writeBlock(blockTypeEPB, body)
+	// Header (block type, length, interface id, timestamp, lengths) lives on
+	// the stack, and padding comes from a shared zero array, so writing a
+	// packet performs no heap allocation on the capture hot path.
+	hdr := &pw.scratch
+	binary.LittleEndian.PutUint32(hdr[0:4], blockTypeEPB)
+	binary.LittleEndian.PutUint32(hdr[4:8], totalLen)
+	binary.LittleEndian.PutUint32(hdr[8:12], 0) // interface id
+	binary.LittleEndian.PutUint32(hdr[12:16], uint32(usec>>32))
+	binary.LittleEndian.PutUint32(hdr[16:20], uint32(usec&0xFFFFFFFF))
+	binary.LittleEndian.PutUint32(hdr[20:24], uint32(len(frame))) // captured length
+	binary.LittleEndian.PutUint32(hdr[24:28], uint32(len(frame))) // original length
+	if _, err := pw.w.Write(hdr[:28]); err != nil {
+		return err
+	}
+	if _, err := pw.w.Write(frame); err != nil {
+		return err
+	}
+	pad := pw.scratch[:padded-len(frame)]
+	for i := range pad {
+		pad[i] = 0
+	}
+	if _, err := pw.w.Write(pad); err != nil {
+		return err
+	}
+	trailer := pw.scratch[:4]
+	binary.LittleEndian.PutUint32(trailer, totalLen)
+	if _, err := pw.w.Write(trailer); err != nil {
+		return err
+	}
+	pw.size += int64(totalLen)
+	return nil
 }
 
 // writeBlock writes a generic pcapng block: type, total length, body,
