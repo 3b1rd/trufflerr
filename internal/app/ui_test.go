@@ -188,15 +188,15 @@ func TestFilesFolderShowsFileCountAndUsage(t *testing.T) {
 	if got, want := u.items[u.sel].value(), formatStorageBytes(func() int64 { info, _ := os.Stat(pcapPath); return info.Size() }()); got != want {
 		t.Errorf("Files disk usage = %q, want %q", got, want)
 	}
-	if u.items[u.sel].icon() != iconBars {
-		t.Error("Disk used should use the bars icon")
+	if u.items[u.sel].icon() != iconDisk {
+		t.Error("Disk used should use the disk icon")
 	}
 	selectMenuItemByLabel(t, u, "Free disk")
 	if got, want := u.items[u.sel].value(), formatStorageBytes(123456); got != want {
 		t.Errorf("Files free disk = %q, want %q", got, want)
 	}
-	if u.items[u.sel].icon() != iconBars {
-		t.Error("Free disk should use the bars icon")
+	if u.items[u.sel].icon() != iconDisk {
+		t.Error("Free disk should use the disk icon")
 	}
 	selectMenuItemByLabel(t, u, "PCAP files")
 	if got := u.items[u.sel].value(); got != "1" {
@@ -287,12 +287,12 @@ func TestFilesCanBrowseVendorConfigFilesAndTheirEntries(t *testing.T) {
 
 	u, _ := testUI(t)
 	openFolder(t, u, "Files")
-	selectMenuItemByLabel(t, u, "by-vendor")
+	selectMenuItemByLabel(t, u, "By vendor")
 	if got := u.items[u.sel].value(); got != "9" {
 		t.Fatalf("by-vendor count = %q, want 9", got)
 	}
 	u.handle(btnPress)
-	assertLabels(t, "by-vendor", u.items,
+	assertLabels(t, "By vendor", u.items,
 		"Back", "Alpha.conf", "Bravo.conf", "Charlie.conf", "Delta.conf", "Echo.conf", "Foxtrot.conf", "Golf.conf", "Hotel.conf", "India.conf")
 	for i := 0; i < 9; i++ {
 		u.handle(btnDown)
@@ -315,8 +315,8 @@ func TestFilesCanBrowseVendorConfigFilesAndTheirEntries(t *testing.T) {
 		t.Fatalf("back from PCAPNG file opened %q, want Alpha.conf", u.title)
 	}
 	u.handle(btnLeft)
-	if u.title != "by-vendor" {
-		t.Fatalf("back from config opened %q, want by-vendor", u.title)
+	if u.title != "By vendor" {
+		t.Fatalf("back from config opened %q, want By vendor", u.title)
 	}
 	selectMenuItemByLabel(t, u, "Bravo.conf")
 	u.handle(btnPress)
@@ -384,10 +384,10 @@ func assertLabels(t *testing.T, page string, items []*menuItem, want ...string) 
 }
 
 func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
-	u, _ := testUI(t)
+	u, ctl := testUI(t)
 	assertLabels(t, "HOME", u.items, "Capture", "Analyzer", "Network", "Files", "Diagnostics", "Display", "System")
-	if u.items[5].icon() != iconPalette {
-		t.Fatal("Display must keep the dedicated palette icon")
+	if u.items[5].icon() != iconDisplay {
+		t.Fatal("Display must use the dedicated display icon")
 	}
 	icons := map[*icon]string{}
 	for _, item := range u.items {
@@ -409,7 +409,7 @@ func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
 
 	ctl.SetLiveMonitor(true)
 	openFolder(t, u, "Analyzer")
-	assertLabels(t, "Analyzer", u.items, "Back", "Live monitor", "Protocol", "Matched", "Latest Packet", "Packet List", "Session stats")
+	assertLabels(t, "Analyzer", u.items, "Back", "Live monitor", "Protocol", "Live packets", "Wi-Fi APs", "Session stats")
 	if !ctl.LiveMonitor() {
 		t.Fatal("live monitor should be enabled before toggling it in Analyzer")
 	}
@@ -424,11 +424,11 @@ func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
 	u.handle(btnLeft)
 
 	openFolder(t, u, "Files")
-	assertLabels(t, "Files", u.items, "Back", "PCAP files", "by-vendor", "Last capture", "Disk used", "Free disk")
+	assertLabels(t, "Files", u.items, "Back", "PCAP files", "By vendor", "Last capture", "Disk used", "Free disk")
 	for _, label := range []string{"Disk used", "Free disk"} {
 		selectMenuItemByLabel(t, u, label)
-		if u.items[u.sel].icon() != iconBars {
-			t.Errorf("Files item %q should use the bars icon", label)
+		if u.items[u.sel].icon() != iconDisk {
+			t.Errorf("Files item %q should use the disk icon", label)
 		}
 	}
 	openFolder(t, u, "Last capture")
@@ -443,7 +443,7 @@ func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
 	u.handle(btnLeft)
 	selectMenuItemByLabel(t, u, "Diagnostics")
 	u.handle(btnPress)
-	assertLabels(t, "DIAGNOSTICS", u.items, "Back", "Write status", "Disk guard", "Kernel drops", "Queue freezes", "Write errors", "Malformed ring", "Kernel packets", "Frames received", "Packets saved", "Current file", "File rollovers", "Max file", "Min free")
+	assertLabels(t, "DIAGNOSTICS", u.items, "Back", "Write status", "Disk guard", "Kernel drops", "Queue freezes", "Write errors", "Malformed ring", "Kernel packets", "Frames received", "Current file", "File rollovers", "Max file", "Min free")
 	u.handle(btnLeft)
 	u.handle(btnLeft)
 
@@ -516,7 +516,7 @@ func TestDiagnosticsIsSeparateRootMenuItem(t *testing.T) {
 	u, _ := testUI(t)
 	selectMenuItemByLabel(t, u, "Files")
 	u.handle(btnPress)
-	assertLabels(t, "Files", u.items, "Back", "PCAP files", "by-vendor", "Last capture", "Disk used", "Free disk")
+	assertLabels(t, "Files", u.items, "Back", "PCAP files", "By vendor", "Last capture", "Disk used", "Free disk")
 	u.handle(btnLeft)
 	selectMenuItemByLabel(t, u, "Diagnostics")
 	u.handle(btnPress)
@@ -736,7 +736,7 @@ func TestConfirmItemNeedsTwoConsecutivePresses(t *testing.T) {
 	var ran int
 	it := u.confirmItem(iconExit, "Exit", func() { ran++ })
 	it.do(actPress)
-	if ran != 0 || it.value() != "press again" {
+	if ran != 0 || it.value() != "PRESS AGAIN" {
 		t.Fatalf("first press must only arm (ran=%d value=%q)", ran, it.value())
 	}
 	it.do(actRight)
@@ -892,18 +892,18 @@ func TestAnalyzerProtocolFilterAndAppearanceColorMenu(t *testing.T) {
 	livePacketLedger.add(PacketInfo{Protocol: "DNS"})
 
 	openFolder(t, u, "Analyzer")
+	u.handle(btnDown)  // Live monitor
 	u.handle(btnDown)  // Protocol
 	u.handle(btnRight) // ALL -> TCP
 	if u.filterMode != "TCP" {
 		t.Fatalf("protocol filter = %q, want TCP", u.filterMode)
 	}
-	u.handle(btnDown) // Matched
+	u.handle(btnDown) // Live packets
 	if got := u.items[u.sel].value(); got != "1" {
 		t.Fatalf("TCP matched count = %q, want 1", got)
 	}
-	selectMenuItemByLabel(t, u, "Packet List")
-	u.handle(btnPress) // Open the list filtered to TCP
-	if u.title != "Packet List" || len(u.items) != 2 || !strings.HasPrefix(u.items[1].label, "HTTP") {
+	u.handle(btnPress) // Open Packets filtered to TCP: Back, Latest, one match
+	if u.title != "Live packets" || len(u.items) != 3 || u.items[1].label != "Latest" || !strings.HasPrefix(u.items[2].label, "HTTP") {
 		t.Fatalf("TCP packet list did not filter out DNS: title=%q items=%#v", u.title, u.items)
 	}
 	u.handle(btnLeft) // back to Analyzer
@@ -1021,7 +1021,7 @@ func TestNetworkMenuIncludesIntelligenceAndInterfaceFilter(t *testing.T) {
 	}
 
 	openFolder(t, u, "Network")
-	wantItems := []string{"Back", "Interface filter", "Overview", "Wi-Fi APs", "Devices", "IP Protocols", "Connections"}
+	wantItems := []string{"Back", "Interface filter", "Devices", "IP Protocols", "Connections"}
 	if len(u.items) != len(wantItems) {
 		t.Fatalf("Network menu has %d items, want %d: %#v", len(u.items), len(wantItems), u.items)
 	}
@@ -1054,7 +1054,7 @@ func TestKEY2OpensAndClosesDiagnostics(t *testing.T) {
 	if u.title != "DIAGNOSTICS" || len(u.items) < 8 {
 		t.Fatalf("KEY2 diagnostics page = title %q, items %d", u.title, len(u.items))
 	}
-	for _, label := range []string{"Kernel packets", "Kernel drops", "Frames received", "Packets saved"} {
+	for _, label := range []string{"Kernel packets", "Kernel drops", "Frames received"} {
 		found := false
 		for _, item := range u.items {
 			if item.label == label {
@@ -1200,7 +1200,7 @@ func TestRenderStressPNG(t *testing.T) {
 	u.handle(btnLeft)
 	u.handle(btnLeft)
 	u.handle(btnLeft)
-	openFolder(t, u, "Analyzer", "Packet List")
+	openFolder(t, u, "Analyzer", "Live packets")
 	save("stress_packets.png")
 }
 
@@ -1239,8 +1239,7 @@ func TestSessionAndWiFiMenusRenderLiveData(t *testing.T) {
 	u.handle(btnLeft)
 	u.handle(btnLeft)
 
-	openFolder(t, u, "Network")
-	openFolder(t, u, "Wi-Fi APs")
+	openFolder(t, u, "Analyzer", "Wi-Fi APs")
 	found := false
 	for _, it := range u.items {
 		if it.label == "LabNet" {

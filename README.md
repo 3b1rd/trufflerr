@@ -14,7 +14,7 @@
   <img alt="Target" src="https://img.shields.io/badge/target-ARMv6-success">
   <img alt="Capture" src="https://img.shields.io/badge/capture-Wi--Fi%20%2B%20Ethernet-blue">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Release" src="https://img.shields.io/badge/release-0.0.0.7-orange">
+  <img alt="Release" src="https://img.shields.io/badge/release-0.0.0.8-orange">
 </p>
 
 Trufflerr turns a small Linux device into a self-contained packet-capture appliance. Capture 802.11 traffic through a compatible Wi-Fi adapter in monitor mode, or collect Ethernet frames from a wired interface. Review packets and network activity on the device, and save recordings as standard PCAPNG files.

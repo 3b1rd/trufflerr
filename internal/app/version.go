@@ -1,3 +1,3 @@
 package app
 
-const releaseVersion = "0.0.0.7"
+const releaseVersion = "0.0.0.8"

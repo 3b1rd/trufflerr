@@ -11,16 +11,15 @@ import (
 	"trufflerr/internal/storage"
 )
 
-// networkItems lists the Network page. The interface filter scopes every
-// list below it; the IP protocols share one folder so DHCP, DNS, ARP and
-// IPv6 discovery are found in a single place.
+// networkItems lists the Network page: who is on the network and what they
+// say. The interface filter scopes every list below it; the IP protocols share
+// one folder so DHCP, DNS, ARP and IPv6 discovery are found in a single place.
+// The Wi-Fi access point survey lives under Analyzer.
 func (u *ui) networkItems() []*menuItem {
 	return []*menuItem{
 		u.networkInterfaceFilterItem(),
-		folder("Overview", iconWifi, u.networkOverviewItems(u.ctl)...),
-		u.wifiFolder(),
 		u.deviceExplorerFolder(),
-		folder("IP Protocols", iconEthernet, u.dhcpFolder(), u.dnsFolder(), u.arpFolder(), u.ipv6Folder()),
+		folder("IP Protocols", iconLayers, u.dhcpFolder(), u.dnsFolder(), u.arpFolder(), u.ipv6Folder()),
 		u.connectionsFolder(),
 	}
 }
@@ -62,7 +61,7 @@ func (u *ui) networkStats() [6]int {
 }
 
 func (u *ui) ipv6Folder() *menuItem {
-	item := folder("IPv6", iconEthernet)
+	item := folder("IPv6", iconPair)
 	item.value = func() string { return countLabel(u.networkStats()[5]) }
 	item.childrenFn = func() []*menuItem {
 		records := capRecords(filterIPv6ByInterface(networkIPv6Records(500), u.networkInterfaceFilter))
@@ -73,11 +72,11 @@ func (u *ui) ipv6Folder() *menuItem {
 		for _, record := range records {
 			v := record
 			label := v.Kind + " " + v.Address
-			items = append(items, entry(label, iconEthernet,
-				valueItem(iconEthernet, "Address", func() string { return v.Address }),
-				valueItem(iconWifi, "MAC", func() string { return fallback(v.MAC, "n/a") }),
-				valueItem(iconBars, "Type", func() string { return v.Kind }),
-				valueItem(iconFolder, "Detail", func() string { return fallback(v.Detail, "n/a") }),
+			items = append(items, entry(label, iconPair,
+				valueItem(iconGlobe, "Address", func() string { return v.Address }),
+				valueItem(iconHash, "MAC", func() string { return fallback(v.MAC, "n/a") }),
+				valueItem(iconTag, "Type", func() string { return v.Kind }),
+				valueItem(iconList, "Detail", func() string { return fallback(v.Detail, "n/a") }),
 				valueItem(iconEthernet, "Interface", func() string { return fallback(v.Interface, "n/a") }),
 				valueItem(iconBars, "Sightings", func() string { return formatCount(uint64(maxInt64(v.Count, 0))) }),
 				valueItem(iconClock, "Last seen", func() string { return formatSeen(v.LastSeen) }),
@@ -90,7 +89,7 @@ func (u *ui) ipv6Folder() *menuItem {
 
 func (u *ui) networkInterfaceFilterItem() *menuItem {
 	return &menuItem{
-		icon: staticIcon(iconEthernet), label: "Interface filter", adjustable: true,
+		icon: staticIcon(iconFilter), label: "Interface filter", adjustable: true,
 		value: func() string { return u.networkInterfaceFilter },
 		do: func(a action) {
 			if a != actLeft && a != actRight {
@@ -201,7 +200,7 @@ func deviceListLabel(record storage.DeviceRecord) string {
 }
 
 func (u *ui) deviceExplorerFolder() *menuItem {
-	item := folder("Devices", iconBars)
+	item := folder("Devices", iconDevice)
 	item.value = func() string { return countLabel(u.networkStats()[0]) }
 	item.childrenFn = func() []*menuItem {
 		records := capRecords(filterDevicesByInterface(networkDeviceRecords(500), u.networkInterfaceFilter))
@@ -213,19 +212,19 @@ func (u *ui) deviceExplorerFolder() *menuItem {
 			v := record
 			isNew := !v.NewSince.IsZero() && time.Since(v.NewSince) >= 0 && time.Since(v.NewSince) <= time.Minute
 			details := []*menuItem{
-				valueItem(iconWifi, "MAC", func() string { return v.MAC }),
-				valueItem(iconBars, "IP", func() string { return fallback(v.LastIP, "n/a") }),
-				valueItem(iconGrid, "Vendor", func() string { return fallback(v.Vendor, "unknown") }),
-				valueItem(iconFolder, "Hostname", func() string { return fallback(v.Hostname, "n/a") }),
+				valueItem(iconHash, "MAC", func() string { return v.MAC }),
+				valueItem(iconGlobe, "IP", func() string { return fallback(v.LastIP, "n/a") }),
+				valueItem(iconBuilding, "Vendor", func() string { return fallback(v.Vendor, "unknown") }),
+				valueItem(iconTag, "Hostname", func() string { return fallback(v.Hostname, "n/a") }),
 				valueItem(iconEthernet, "Interface", func() string { return fallback(v.Interface, "n/a") }),
 				valueItem(iconBars, "Sightings", func() string { return formatCount(uint64(maxInt64(v.Sightings, 0))) }),
 				valueItem(iconClock, "First seen", func() string { return formatSeen(v.FirstSeen) }),
 				valueItem(iconClock, "Last seen", func() string { return formatSeen(v.LastSeen) }),
 			}
 			if isNew {
-				details = append(details, valueItem(iconClock, "Status", func() string { return "NEW" }))
+				details = append(details, valueItem(iconBolt, "Status", func() string { return "NEW" }))
 			}
-			items = append(items, entry(deviceListLabel(v), iconWifi, details...))
+			items = append(items, entry(deviceListLabel(v), iconDevice, details...))
 		}
 		return items
 	}
@@ -233,7 +232,7 @@ func (u *ui) deviceExplorerFolder() *menuItem {
 }
 
 func (u *ui) dhcpFolder() *menuItem {
-	item := folder("DHCP", iconGrid)
+	item := folder("DHCP", iconTag)
 	item.value = func() string { return countLabel(u.networkStats()[1]) }
 	item.childrenFn = func() []*menuItem {
 		records := capRecords(filterDHCPByInterface(networkDHCPRecords(500), u.networkInterfaceFilter))
@@ -247,13 +246,13 @@ func (u *ui) dhcpFolder() *menuItem {
 			if label == "" {
 				label = v.ClientMAC
 			}
-			entry := entry(label, iconGrid,
-				valueItem(iconWifi, "Client MAC", func() string { return v.ClientMAC }),
-				valueItem(iconBars, "Client IP", func() string { return fallback(v.ClientIP, "pending") }),
-				valueItem(iconBars, "Requested IP", func() string { return fallback(v.RequestedIP, "n/a") }),
-				valueItem(iconEthernet, "Server", func() string { return fallback(v.ServerIP, "n/a") }),
-				valueItem(iconFolder, "Hostname", func() string { return fallback(v.Hostname, "n/a") }),
-				valueItem(iconGrid, "Message", func() string { return fallback(v.Message, "n/a") }),
+			entry := entry(label, iconTag,
+				valueItem(iconHash, "Client MAC", func() string { return v.ClientMAC }),
+				valueItem(iconGlobe, "Client IP", func() string { return fallback(v.ClientIP, "pending") }),
+				valueItem(iconGlobe, "Requested IP", func() string { return fallback(v.RequestedIP, "n/a") }),
+				valueItem(iconDevice, "Server", func() string { return fallback(v.ServerIP, "n/a") }),
+				valueItem(iconTag, "Hostname", func() string { return fallback(v.Hostname, "n/a") }),
+				valueItem(iconPacket, "Message", func() string { return fallback(v.Message, "n/a") }),
 				valueItem(iconClock, "Lease", func() string { return leaseDuration(v.LeaseSeconds) }),
 				valueItem(iconEthernet, "Interface", func() string { return fallback(v.Interface, "n/a") }),
 				valueItem(iconClock, "Last seen", func() string { return formatSeen(v.LastSeen) }),
@@ -266,7 +265,7 @@ func (u *ui) dhcpFolder() *menuItem {
 }
 
 func (u *ui) dnsFolder() *menuItem {
-	item := folder("DNS", iconGrid)
+	item := folder("DNS", iconGlobe)
 	item.value = func() string { return countLabel(u.networkStats()[2]) }
 	item.childrenFn = func() []*menuItem {
 		records := capRecords(filterDNSByInterface(networkDNSRecords(500), u.networkInterfaceFilter))
@@ -277,13 +276,13 @@ func (u *ui) dnsFolder() *menuItem {
 		for _, record := range records {
 			v := record
 			label := v.QueryType + " " + v.Domain
-			entry := entry(label, iconGrid,
-				valueItem(iconWifi, "Client", func() string { return fallback(v.ClientIP, "n/a") }),
-				valueItem(iconEthernet, "DNS server", func() string { return fallback(v.ServerIP, "n/a") }),
-				valueItem(iconGrid, "Type", func() string { return fallback(v.QueryType, "unknown") }),
-				valueItem(iconFolder, "Domain", func() string { return fallback(v.Domain, "n/a") }),
-				valueItem(iconBars, "Answers", func() string { return fallback(v.Answers, "pending") }),
-				valueItem(iconFilter, "RCode", func() string { return fallback(v.ResponseCode, "pending") }),
+			entry := entry(label, iconGlobe,
+				valueItem(iconSrc, "Client", func() string { return fallback(v.ClientIP, "n/a") }),
+				valueItem(iconDevice, "DNS server", func() string { return fallback(v.ServerIP, "n/a") }),
+				valueItem(iconTag, "Type", func() string { return fallback(v.QueryType, "unknown") }),
+				valueItem(iconGlobe, "Domain", func() string { return fallback(v.Domain, "n/a") }),
+				valueItem(iconList, "Answers", func() string { return fallback(v.Answers, "pending") }),
+				valueItem(iconAck, "RCode", func() string { return fallback(v.ResponseCode, "pending") }),
 				valueItem(iconClock, "Response", func() string {
 					if !v.IsResponse {
 						return "pending"
@@ -304,7 +303,7 @@ func (u *ui) dnsFolder() *menuItem {
 }
 
 func (u *ui) arpFolder() *menuItem {
-	item := folder("ARP", iconGrid)
+	item := folder("ARP", iconSwap)
 	item.value = func() string { return countLabel(u.networkStats()[3]) }
 	item.childrenFn = func() []*menuItem {
 		records := capRecords(filterARPByInterface(networkARPRecords(500), u.networkInterfaceFilter))
@@ -318,18 +317,18 @@ func (u *ui) arpFolder() *menuItem {
 			if v.Conflict {
 				label = "! " + label
 			}
-			entry := entry(label, iconGrid,
-				valueItem(iconBars, "IP", func() string { return v.IP }),
-				valueItem(iconWifi, "MAC", func() string { return v.MAC }),
-				valueItem(iconGrid, "Vendor", func() string { return fallback(v.Vendor, "unknown") }),
-				valueItem(iconFilter, "Operation", func() string { return v.Operation }),
+			entry := entry(label, iconSwap,
+				valueItem(iconGlobe, "IP", func() string { return v.IP }),
+				valueItem(iconHash, "MAC", func() string { return v.MAC }),
+				valueItem(iconBuilding, "Vendor", func() string { return fallback(v.Vendor, "unknown") }),
+				valueItem(iconSwap, "Operation", func() string { return v.Operation }),
 				valueItem(iconEthernet, "Interface", func() string { return fallback(v.Interface, "n/a") }),
 				valueItem(iconClock, "First seen", func() string { return formatSeen(v.FirstSeen) }),
 				valueItem(iconClock, "Last seen", func() string { return formatSeen(v.LastSeen) }),
 			)
 			if v.Conflict {
 				entry.value = func() string { return "MAC CHANGED" }
-				entry.children = append(entry.children, valueItem(iconGrid, "Previous MAC", func() string { return fallback(v.Previous, "n/a") }))
+				entry.children = append(entry.children, valueItem(iconHash, "Previous MAC", func() string { return fallback(v.Previous, "n/a") }))
 			}
 			items = append(items, entry)
 		}
@@ -339,7 +338,7 @@ func (u *ui) arpFolder() *menuItem {
 }
 
 func (u *ui) connectionsFolder() *menuItem {
-	item := folder("Connections", iconBars)
+	item := folder("Connections", iconChat)
 	item.value = func() string { return countLabel(u.networkStats()[4]) }
 	item.childrenFn = func() []*menuItem {
 		records := capRecords(filterConversationsByInterface(networkConversationRecords(500), u.networkInterfaceFilter))
@@ -350,15 +349,15 @@ func (u *ui) connectionsFolder() *menuItem {
 		for _, record := range records {
 			v := record
 			label := v.Protocol + " " + endpointHost(v.EndpointA) + ">" + endpointHost(v.EndpointB)
-			entry := entry(label, iconBars,
-				valueItem(iconFilter, "Protocol", func() string { return v.Protocol }),
-				valueItem(iconWifi, "Endpoint A", func() string { return v.EndpointA }),
-				valueItem(iconEthernet, "Endpoint B", func() string { return v.EndpointB }),
-				valueItem(iconBars, "Packets A>B", func() string { return formatCount(v.PacketsAB) }),
-				valueItem(iconBars, "Packets B>A", func() string { return formatCount(v.PacketsBA) }),
-				valueItem(iconFolder, "Bytes A>B", func() string { return formatStorageBytes(int64(minUint64(v.BytesAB, uint64(^uint64(0)>>1)))) }),
-				valueItem(iconFolder, "Bytes B>A", func() string { return formatStorageBytes(int64(minUint64(v.BytesBA, uint64(^uint64(0)>>1)))) }),
-				valueItem(iconGrid, "TCP state", func() string { return v.State }),
+			entry := entry(label, iconChat,
+				valueItem(iconLayers, "Protocol", func() string { return v.Protocol }),
+				valueItem(iconSrc, "Endpoint A", func() string { return v.EndpointA }),
+				valueItem(iconDst, "Endpoint B", func() string { return v.EndpointB }),
+				valueItem(iconPacket, "Packets A>B", func() string { return formatCount(v.PacketsAB) }),
+				valueItem(iconPacket, "Packets B>A", func() string { return formatCount(v.PacketsBA) }),
+				valueItem(iconInbox, "Bytes A>B", func() string { return formatStorageBytes(int64(minUint64(v.BytesAB, uint64(^uint64(0)>>1)))) }),
+				valueItem(iconInbox, "Bytes B>A", func() string { return formatStorageBytes(int64(minUint64(v.BytesBA, uint64(^uint64(0)>>1)))) }),
+				valueItem(iconPulse, "TCP state", func() string { return v.State }),
 				valueItem(iconEthernet, "Interface", func() string { return fallback(v.Interface, "n/a") }),
 				valueItem(iconClock, "Last seen", func() string { return formatSeen(v.LastSeen) }),
 			)
@@ -375,7 +374,7 @@ func valueItem(ic *icon, label string, value func() string) *menuItem {
 }
 
 func noNetworkData(message string) []*menuItem {
-	return []*menuItem{{icon: staticIcon(iconClock), label: message, value: func() string { return "-" }}}
+	return []*menuItem{emptyRow(message, "-")}
 }
 
 func formatSeen(value time.Time) string {

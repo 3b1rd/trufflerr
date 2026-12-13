@@ -16,7 +16,7 @@ func rowItems(rows []reportRow) []*menuItem {
 	items := make([]*menuItem, 0, len(rows))
 	for _, row := range rows {
 		v := row.Value
-		items = append(items, valueItem(iconBars, row.Label, func() string { return v }))
+		items = append(items, valueItem(iconDot, row.Label, func() string { return v }))
 	}
 	return items
 }
@@ -37,7 +37,7 @@ func sectionFolders(sections []reportSection) []*menuItem {
 // sessionFolder is the live statistics report. It is rebuilt every time it is
 // opened, so re-entering shows fresh numbers.
 func (u *ui) sessionFolder() *menuItem {
-	item := folder("Session stats", iconGrid)
+	item := folder("Session stats", iconBars)
 	item.value = func() string {
 		r, _ := liveSession.report()
 		return formatCount(r.Packets)
@@ -45,13 +45,13 @@ func (u *ui) sessionFolder() *menuItem {
 	item.childrenFn = func() []*menuItem {
 		r, _ := liveSession.report()
 		items := []*menuItem{
-			u.confirmItem(iconTrash, "Reset session", func() {
+			u.confirmItem(iconReset, "Reset session", func() {
 				liveSession.reset()
 				liveAPs.Reset()
 				u.setNotice("SESSION RESET")
 			}),
 		}
-		items[0].hint = "OKx2:clear stats+APs"
+		items[0].hint = "OKx2:reset all"
 		if r.Packets == 0 {
 			return append(items, noNetworkData("No traffic yet")...)
 		}
@@ -63,7 +63,7 @@ func (u *ui) sessionFolder() *menuItem {
 func (u *ui) liveMonitorItem() *menuItem {
 	ctl := u.ctl
 	return &menuItem{
-		icon: staticIcon(iconRadio), label: "Live monitor", adjustable: true,
+		icon: staticIcon(iconEye), label: "Live monitor", adjustable: true,
 		value: func() string {
 			if ctl.LiveMonitor() {
 				return "ON"
@@ -75,14 +75,19 @@ func (u *ui) liveMonitorItem() *menuItem {
 				ctl.SetLiveMonitor(!ctl.LiveMonitor())
 			}
 		},
-		hint: "L/R:analyse while idle",
+		hint: "L/R:live when idle",
 	}
 }
 
 // wifiFolder lists access points seen by the receiver.
 func (u *ui) wifiFolder() *menuItem {
 	item := folder("Wi-Fi APs", iconWifi)
-	item.value = func() string { return countLabel(liveAPs.Len()) }
+	item.value = func() string {
+		if u.ctl.InterfaceKind() == interfaceKindEthernet {
+			return "n/a"
+		}
+		return countLabel(liveAPs.Len())
+	}
 	item.childrenFn = func() []*menuItem {
 		aps := liveAPs.Snapshot(u.apSort)
 		sortItem := &menuItem{
@@ -95,8 +100,9 @@ func (u *ui) wifiFolder() *menuItem {
 				case actRight, actPress:
 					u.apSort = (u.apSort + 1) % 3
 				}
+				u.reloadPage()
 			},
-			hint: "L/R:sort (re-open)",
+			hint: "L/R:sort",
 		}
 		if len(aps) == 0 {
 			return append([]*menuItem{sortItem}, noNetworkData("No access points")...)
@@ -114,24 +120,33 @@ func (u *ui) wifiFolder() *menuItem {
 	return item
 }
 
+// bssidTail is the last three octets of a BSSID ("dd:ee:ff"), enough to tell
+// hidden networks apart on a 24-character row.
+func bssidTail(bssid string) string {
+	if len(bssid) > 9 {
+		return bssid[9:]
+	}
+	return bssid
+}
+
 func apItem(ap APRecord) *menuItem {
 	label := ap.SSID
 	if ap.Hidden {
-		label = "<hidden> " + ap.BSSID[9:]
+		label = "<hidden> " + bssidTail(ap.BSSID)
 	}
 	return entry(label, iconWifi,
 		valueItem(iconWifi, "SSID", func() string { return ap.SSID }),
-		valueItem(iconWifi, "BSSID", func() string { return ap.BSSID }),
-		valueItem(iconFolder, "Vendor", func() string { return fallback(ap.Vendor, "n/a") }),
-		valueItem(iconRadio, "Channel", func() string {
+		valueItem(iconHash, "BSSID", func() string { return ap.BSSID }),
+		valueItem(iconBuilding, "Vendor", func() string { return fallback(ap.Vendor, "n/a") }),
+		valueItem(iconSpectrum, "Channel", func() string {
 			return fmt.Sprintf("%d %s", ap.Channel, ap.Band)
 		}),
-		valueItem(iconFilter, "Security", func() string { return ap.Security }),
-		valueItem(iconFilter, "PMF", func() string { return fallback(ap.PMF, "none") }),
-		valueItem(iconBars, "Signal", func() string { return fmt.Sprintf("%d dBm", ap.RSSI) }),
-		valueItem(iconBars, "Best signal", func() string { return fmt.Sprintf("%d dBm", ap.BestRSSI) }),
-		valueItem(iconBars, "Beacons", func() string { return formatCount(ap.Beacons) }),
-		valueItem(iconWifi, "Stations", func() string { return strconv.Itoa(ap.Clients) }),
+		valueItem(iconShield, "Security", func() string { return ap.Security }),
+		valueItem(iconShield, "PMF", func() string { return fallback(ap.PMF, "none") }),
+		valueItem(iconSignal, "Signal", func() string { return fmt.Sprintf("%d dBm", ap.RSSI) }),
+		valueItem(iconSignal, "Best signal", func() string { return fmt.Sprintf("%d dBm", ap.BestRSSI) }),
+		valueItem(iconAntenna, "Beacons", func() string { return formatCount(ap.Beacons) }),
+		valueItem(iconPerson, "Stations", func() string { return strconv.Itoa(ap.Clients) }),
 		valueItem(iconClock, "First seen", func() string { return formatSeen(ap.FirstSeen) }),
 		valueItem(iconClock, "Last seen", func() string { return formatSeen(ap.LastSeen) }),
 	)
@@ -147,7 +162,7 @@ func (u *ui) captureFileItem(file captureFileEntry) *menuItem {
 		}
 		return job.state(), true
 	}
-	statusItem := &menuItem{icon: staticIcon(iconBars), label: "Analysis", value: func() string {
+	statusItem := &menuItem{icon: staticIcon(iconAnalyzer), label: "Analysis", value: func() string {
 		st, ok := status()
 		switch {
 		case !ok || st.Err != nil:
@@ -158,9 +173,9 @@ func (u *ui) captureFileItem(file captureFileEntry) *menuItem {
 			return "PARTIAL"
 		}
 		return "READY"
-	}, hint: "re-open when READY"}
+	}, hint: "reopen if READY"}
 
-	reportFolder := folder("Report", iconGrid)
+	reportFolder := folder("Report", iconList)
 	reportFolder.value = nil
 	reportFolder.childrenFn = func() []*menuItem {
 		st, ok := status()
@@ -173,7 +188,7 @@ func (u *ui) captureFileItem(file captureFileEntry) *menuItem {
 		return sectionFolders(captureSections(st.Report))
 	}
 
-	exportReport := u.confirmItem(iconCheck, "Export report", func() {
+	exportReport := u.confirmItem(iconExport, "Export report", func() {
 		st, ok := status()
 		if !ok || !st.Finished || st.Err != nil {
 			u.setNotice("REPORT NOT READY")
@@ -189,11 +204,11 @@ func (u *ui) captureFileItem(file captureFileEntry) *menuItem {
 		u.setNotice("REPORT SAVED")
 		log.Printf("capture report written to %s (and .json) in %s", path, storage.PcapDir)
 	})
-	exportReport.hint = "OKx2:txt+json to exports"
+	exportReport.hint = "OKx2:txt+json"
 
-	f := folder(compactLCDValue(file.Name, 23), iconFolder,
+	f := folder(compactLCDValue(file.Name, 23), iconDoc,
 		statusItem,
-		valueItem(iconFolder, "Size", func() string { return formatStorageBytes(file.Size) }),
+		valueItem(iconRuler, "Size", func() string { return formatStorageBytes(file.Size) }),
 		valueItem(iconClock, "Modified", func() string { return file.ModTime.Format("01-02 15:04") }),
 		reportFolder,
 		exportReport,
