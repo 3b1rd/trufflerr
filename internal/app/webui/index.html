@@ -1,0 +1,1107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071614">
+  <title>Trufflerr WebUI</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --accent: #00d2c4;
+      --accent-muted: #008c84;
+      --panel: #123434;
+      --panel-alt: #0c2020;
+      --bg: #071614;
+      --surface: #0d211f;
+      --surface-2: #112b28;
+      --line: #24433f;
+      --text: #e6f4f1;
+      --muted: #8ba9a4;
+      --nav-muted: #a1bbb5;
+      --nav-label: #718f88;
+      --sidebar: #081a18ed;
+      --address: #7fa69e;
+      --connection-text: #b0c9c3;
+      --connection-bg: #ffffff05;
+      --button-text: #e1efeb;
+      --primary-button-text: #031412;
+      --input-bg: #081916;
+      --input-line: #2a514b;
+      --toggle-track: #142b27;
+      --toggle-border: #375850;
+      --toggle-knob: #9ab5ad;
+      --toggle-active-mix: #102620;
+      --bar-track: #203d38;
+      --table-head: #87a9a2;
+      --table-text: #c9ded8;
+      --notice-bg: #102522ed;
+      --login-overlay: #030c0bf2;
+      --login-card: #0d211e;
+      --footer-muted: #718e87;
+      --line-soft: #ffffff0b;
+      --danger: #ff887d;
+      --warning: #e8bd6a;
+      --danger-line: #75423f;
+      --danger-bg: #301c1a;
+      --warning-line: #72552a;
+      --warning-bg: #302414;
+      --danger-button-text: #ffb0a7;
+      --danger-button-line: #71413b;
+      --danger-button-bg: #2a1918;
+      --radius: 18px;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    :root[data-theme="Green"] {
+      --bg: #07140b;
+      --surface: #0d1f12;
+      --surface-2: #13291a;
+      --line: #294a32;
+      --text: #e9f5e9;
+      --muted: #94ad98;
+      --nav-muted: #a9c1ad;
+      --nav-label: #718d77;
+      --sidebar: #091a0ded;
+      --address: #83a98a;
+      --connection-text: #b8ceb9;
+      --button-text: #dcefe0;
+      --primary-button-text: #06120a;
+      --input-bg: #08170c;
+      --input-line: #315a3a;
+      --toggle-track: #15291a;
+      --toggle-border: #3a6042;
+      --toggle-knob: #a0b9a3;
+      --toggle-active-mix: #102518;
+      --bar-track: #263d2b;
+      --table-head: #91b397;
+      --table-text: #d0e0d1;
+      --notice-bg: #132619ed;
+      --login-overlay: #030c05f2;
+      --login-card: #102116;
+      --footer-muted: #718b76;
+    }
+    :root[data-theme="Amber"] {
+      --bg: #171208;
+      --surface: #21190d;
+      --surface-2: #2b210f;
+      --line: #4a391d;
+      --text: #f7eedc;
+      --muted: #b7a582;
+      --nav-muted: #c6b28c;
+      --nav-label: #90784f;
+      --sidebar: #1b150bf0;
+      --address: #b89a65;
+      --connection-text: #d7c49f;
+      --button-text: #f3e7d0;
+      --primary-button-text: #1a1205;
+      --input-bg: #171106;
+      --input-line: #5a4521;
+      --toggle-track: #30230f;
+      --toggle-border: #68502a;
+      --toggle-knob: #c2ad84;
+      --toggle-active-mix: #39290e;
+      --bar-track: #49371c;
+      --table-head: #c5a96f;
+      --table-text: #ead9b9;
+      --notice-bg: #2b210fed;
+      --login-overlay: #100b05f2;
+      --login-card: #21190d;
+      --footer-muted: #91794f;
+    }
+    :root[data-theme="Blue"] {
+      --bg: #071322;
+      --surface: #0d1d32;
+      --surface-2: #112742;
+      --line: #24415f;
+      --text: #e7f0ff;
+      --muted: #91a9c5;
+      --nav-muted: #b0c2da;
+      --nav-label: #7892b1;
+      --sidebar: #091a2cf2;
+      --address: #86a7cf;
+      --connection-text: #c0d2e9;
+      --button-text: #dce9fa;
+      --primary-button-text: #061326;
+      --input-bg: #071426;
+      --input-line: #2d4d70;
+      --toggle-track: #152941;
+      --toggle-border: #3c5a7b;
+      --toggle-knob: #a5b9d1;
+      --toggle-active-mix: #172f4d;
+      --bar-track: #243b55;
+      --table-head: #93b0d5;
+      --table-text: #d3e1f4;
+      --notice-bg: #112742ed;
+      --login-overlay: #030b18f2;
+      --login-card: #0d1d32;
+      --footer-muted: #7897bc;
+    }
+    :root[data-monochrome="true"] {
+      --accent: #ffffff;
+      --accent-muted: #cecece;
+      --panel: #101010;
+      --panel-alt: #080808;
+      --bg: #101010;
+      --surface: #191919;
+      --surface-2: #222222;
+      --line: #3b3b3b;
+      --text: #f0f0f0;
+      --muted: #aaaaaa;
+      --nav-muted: #c4c4c4;
+      --nav-label: #858585;
+      --sidebar: #141414f2;
+      --address: #b8b8b8;
+      --connection-text: #d0d0d0;
+      --button-text: #ededed;
+      --primary-button-text: #101010;
+      --input-bg: #101010;
+      --input-line: #444444;
+      --toggle-track: #242424;
+      --toggle-border: #555555;
+      --toggle-knob: #aaaaaa;
+      --toggle-active-mix: #303030;
+      --bar-track: #383838;
+      --table-head: #bdbdbd;
+      --table-text: #dddddd;
+      --notice-bg: #202020ed;
+      --login-overlay: #050505f2;
+      --login-card: #191919;
+      --footer-muted: #888888;
+      --danger: #e8e8e8;
+      --warning: #bdbdbd;
+      --danger-line: #686868;
+      --danger-bg: #252525;
+      --warning-line: #505050;
+      --warning-bg: #1e1e1e;
+      --danger-button-text: #ededed;
+      --danger-button-line: #5a5a5a;
+      --danger-button-bg: #202020;
+    }
+    :root[data-inverted="true"] {
+      color-scheme: light;
+      --bg: #f3f6f5;
+      --surface: #ffffff;
+      --surface-2: #e8efed;
+      --line: #c1cfcb;
+      --text: #172521;
+      --muted: #52635e;
+      --nav-muted: #344943;
+      --nav-label: #647a73;
+      --sidebar: #e9efedfa;
+      --address: #49645c;
+      --connection-text: #344940;
+      --connection-bg: #10251c08;
+      --button-text: #243a33;
+      --input-bg: #ffffff;
+      --input-line: #afc1ba;
+      --toggle-track: #dce5e1;
+      --toggle-border: #aabbb4;
+      --toggle-knob: #70877d;
+      --toggle-active-mix: #d6e3dc;
+      --bar-track: #d7e1dc;
+      --table-head: #526c63;
+      --table-text: #293a34;
+      --notice-bg: #f8fbf9f2;
+      --login-overlay: #e9efecf2;
+      --login-card: #ffffff;
+      --footer-muted: #647a72;
+      --line-soft: #1b34220f;
+      --danger: #a63831;
+      --warning: #865a12;
+      --danger-line: #d9aaa5;
+      --danger-bg: #f8eae8;
+      --warning-line: #ddc58f;
+      --warning-bg: #fbf4e3;
+      --danger-button-text: #922f29;
+      --danger-button-line: #d6a6a1;
+      --danger-button-bg: #faeeec;
+    }
+    :root[data-theme="Green"][data-inverted="true"] {
+      --bg: #f3f8f3;
+      --surface: #ffffff;
+      --surface-2: #e8f1e8;
+      --line: #bfd0c0;
+      --text: #1b2a1e;
+      --muted: #596c5c;
+      --nav-muted: #3c5740;
+      --nav-label: #6b826e;
+      --sidebar: #eaf2eaf7;
+      --address: #496c4f;
+      --input-line: #adc5b1;
+      --table-head: #56775c;
+      --table-text: #2b3d2e;
+      --login-overlay: #eaf2eaf2;
+      --login-card: #ffffff;
+    }
+    :root[data-theme="Amber"][data-inverted="true"] {
+      --bg: #fbf7ef;
+      --surface: #fffefa;
+      --surface-2: #f3ecdd;
+      --line: #d8cbb1;
+      --text: #302719;
+      --muted: #75654a;
+      --nav-muted: #5b4a2d;
+      --nav-label: #8d7959;
+      --sidebar: #f5efe3f7;
+      --address: #80673c;
+      --input-line: #d2c19e;
+      --table-head: #80643a;
+      --table-text: #403522;
+      --login-overlay: #f5efe4f2;
+      --login-card: #fffefa;
+    }
+    :root[data-theme="Blue"][data-inverted="true"] {
+      --bg: #f2f6fb;
+      --surface: #ffffff;
+      --surface-2: #e7eef7;
+      --line: #bdcddd;
+      --text: #192737;
+      --muted: #52677e;
+      --nav-muted: #354d67;
+      --nav-label: #6a829c;
+      --sidebar: #e9f0f8f7;
+      --address: #486786;
+      --input-line: #afc2d7;
+      --table-head: #4c6b8d;
+      --table-text: #293b50;
+      --login-overlay: #e8eff7f2;
+      --login-card: #ffffff;
+    }
+    :root[data-theme="Teal"][data-inverted="true"] {
+      --bg: #f1f8f7;
+      --surface: #ffffff;
+      --surface-2: #e5f1ef;
+      --line: #b7cfca;
+      --text: #172b28;
+      --muted: #506b65;
+      --nav-muted: #35534d;
+      --nav-label: #66827b;
+      --sidebar: #e7f1eff7;
+      --address: #466c64;
+      --input-line: #a8c6bf;
+      --table-head: #4c7068;
+      --table-text: #283d38;
+      --login-overlay: #e7f1eff2;
+      --login-card: #ffffff;
+    }
+    :root[data-monochrome="true"][data-inverted="true"] {
+      --bg: #f4f4f4;
+      --surface: #ffffff;
+      --surface-2: #eaeaea;
+      --line: #c7c7c7;
+      --text: #171717;
+      --muted: #555555;
+      --nav-muted: #3f3f3f;
+      --nav-label: #707070;
+      --sidebar: #eeeeeeF7;
+      --address: #4b4b4b;
+      --connection-text: #333333;
+      --button-text: #292929;
+      --input-bg: #ffffff;
+      --input-line: #b9b9b9;
+      --toggle-track: #e1e1e1;
+      --toggle-border: #aaaaaa;
+      --toggle-knob: #777777;
+      --toggle-active-mix: #dddddd;
+      --bar-track: #dedede;
+      --table-head: #555555;
+      --table-text: #292929;
+      --notice-bg: #ffffffF2;
+      --login-overlay: #eeeeeeF2;
+      --login-card: #ffffff;
+      --footer-muted: #707070;
+      --line-soft: #00000012;
+      --danger: #454545;
+      --warning: #666666;
+      --danger-line: #b0b0b0;
+      --danger-bg: #eeeeee;
+      --warning-line: #c2c2c2;
+      --warning-bg: #f1f1f1;
+      --danger-button-text: #333333;
+      --danger-button-line: #aaaaaa;
+      --danger-button-bg: #e9e9e9;
+      --primary-button-text: #ffffff;
+    }
+    :root[data-theme="Teal"][data-inverted="true"] { --primary-button-text: #241012; }
+    :root[data-theme="Green"][data-inverted="true"] { --primary-button-text: #ffffff; }
+    :root[data-theme="Amber"][data-inverted="true"] { --primary-button-text: #ffffff; }
+    :root[data-theme="Blue"][data-inverted="true"] { --primary-button-text: #251707; }
+    :root[data-monochrome="true"][data-inverted="true"] { --primary-button-text: #ffffff; }
+    :root[data-inverted="true"] .card { box-shadow: 0 14px 36px #26352f0d; }
+    :root[data-inverted="true"] .notice { box-shadow: 0 14px 38px #26352f18; }
+    :root[data-inverted="true"] .login-card { box-shadow: 0 24px 70px #26352f20; }
+    * { box-sizing: border-box; }
+    .hidden { display: none !important; }
+    body { min-height: 100vh; margin: 0; color: var(--text); background: radial-gradient(ellipse at 75% -8%, color-mix(in srgb, var(--accent) 17%, transparent), transparent 38rem), var(--bg); }
+    button, input, select { font: inherit; }
+    button, select { cursor: pointer; }
+    button:disabled, input:disabled, select:disabled { opacity: .4; cursor: not-allowed; }
+    .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+    .sidebar { position: sticky; top: 0; display: flex; flex-direction: column; height: 100vh; padding: 24px 15px; border-right: 1px solid var(--line); background: var(--sidebar); backdrop-filter: blur(18px); }
+    .brand { display: flex; align-items: center; gap: 12px; padding: 2px 9px 28px; }
+    .mark { display: grid; width: 39px; height: 39px; place-items: center; border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line)); border-radius: 12px; color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, var(--surface)); font-weight: 900; letter-spacing: -.08em; }
+    .brand-name { font-size: 13px; font-weight: 850; letter-spacing: .16em; }
+    .brand-sub { margin-top: 4px; color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
+    .nav-label { padding: 0 11px 9px; color: var(--nav-label); font-size: 9px; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; }
+    .nav { display: grid; gap: 5px; }
+    .nav button { display: flex; align-items: center; gap: 11px; width: 100%; padding: 11px 12px; border: 1px solid transparent; border-radius: 11px; color: var(--nav-muted); background: transparent; text-align: left; font-size: 12px; font-weight: 700; transition: .15s ease; }
+    .nav button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 5%, transparent); }
+    .nav button.active { border-color: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+    .nav-icon { display: grid; width: 19px; place-items: center; font-size: 15px; }
+    .side-bottom { margin-top: auto; padding: 15px 10px 0; border-top: 1px solid var(--line); }
+    .device-mini { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 10px; }
+    .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 13px color-mix(in srgb, var(--accent) 70%, transparent); }
+    .content { width: min(1500px, 100%); margin: 0 auto; padding: 25px clamp(18px, 3vw, 42px) 55px; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 30px; }
+    .top-title { color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
+    .top-right { display: flex; align-items: center; gap: 13px; }
+    .address { color: var(--address); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .connection { display: inline-flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--connection-text); background: var(--connection-bg); font-size: 10px; font-weight: 700; }
+    .page { display: none; animation: appear .2s ease; }
+    .page.active { display: block; }
+    @keyframes appear { from { opacity: .5; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+    .eyebrow { color: var(--accent); font-size: 10px; font-weight: 850; letter-spacing: .2em; text-transform: uppercase; }
+    h1 { margin: 9px 0 9px; font-size: clamp(29px, 4vw, 45px); letter-spacing: -.055em; line-height: 1.05; }
+    h2 { margin: 0; font-size: 17px; letter-spacing: -.025em; }
+    h3 { margin: 0; font-size: 12px; font-weight: 800; letter-spacing: .01em; }
+    .lead { max-width: 720px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
+    .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; margin-bottom: 25px; }
+    .page-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .grid { display: grid; gap: 14px; }
+    .grid.stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 22px 0 16px; }
+    .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .card { min-width: 0; padding: 19px; border: 1px solid var(--line); border-radius: var(--radius); background: linear-gradient(145deg, color-mix(in srgb, var(--panel-alt) 93%, transparent), var(--surface)); box-shadow: 0 18px 45px #00000017; }
+    .card + .card { margin-top: 0; }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 17px; }
+    .card-sub { margin-top: 5px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+    .stat { min-height: 108px; padding: 17px; border: 1px solid var(--line); border-radius: 15px; background: color-mix(in srgb, var(--surface) 88%, transparent); }
+    .stat-label { color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .15em; text-transform: uppercase; }
+    .stat-value { margin-top: 13px; overflow-wrap: anywhere; font-size: clamp(21px, 2.7vw, 31px); font-weight: 800; letter-spacing: -.055em; }
+    .stat-value.small { font-size: 14px; letter-spacing: 0; }
+    .state { display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--line)); border-radius: 999px; color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); font-size: 9px; font-weight: 850; letter-spacing: .12em; }
+    .state.warn { color: var(--warning); border-color: var(--warning-line); background: var(--warning-bg); }
+    .state.danger { color: var(--danger); border-color: var(--danger-line); background: var(--danger-bg); }
+    .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 18px; }
+    .btn { display: inline-flex; justify-content: center; align-items: center; gap: 8px; min-height: 39px; padding: 10px 15px; border: 1px solid color-mix(in srgb, var(--accent) 31%, var(--line)); border-radius: 10px; color: var(--button-text); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); font-size: 11px; font-weight: 800; transition: .15s ease; }
+    .btn:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 17%, var(--surface)); }
+    .btn.primary { color: var(--primary-button-text); border-color: var(--accent); background: var(--accent); }
+    .btn.primary:hover { filter: brightness(1.09); }
+    .btn.ghost { border-color: var(--line); color: var(--muted); background: #ffffff04; }
+    .btn.danger { border-color: var(--danger-button-line); color: var(--danger-button-text); background: var(--danger-button-bg); }
+    .btn.small { min-height: 30px; padding: 6px 10px; font-size: 10px; }
+    .field-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .field { display: grid; gap: 7px; min-width: 0; }
+    .field label, .toggle-label { color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .04em; }
+    select, input[type="text"], input[type="number"] { width: 100%; min-width: 0; padding: 10px 11px; border: 1px solid var(--input-line); border-radius: 9px; outline: none; color: var(--text); background: var(--input-bg); font-size: 11px; }
+    select:focus, input:focus { border-color: var(--accent); }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .range-line { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--muted); font-size: 10px; }
+    .toggle-row { display: flex; justify-content: space-between; align-items: center; gap: 15px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+    .toggle-row:last-child { border-bottom: 0; }
+    .toggle { position: relative; width: 40px; height: 23px; flex: 0 0 auto; }
+    .toggle input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .toggle span { position: absolute; inset: 0; border: 1px solid var(--toggle-border); border-radius: 999px; background: var(--toggle-track); transition: .18s ease; }
+    .toggle span::after { position: absolute; top: 3px; left: 3px; width: 15px; height: 15px; border-radius: 50%; background: var(--toggle-knob); content: ""; transition: .18s ease; }
+    .toggle input:checked + span { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 33%, var(--toggle-active-mix)); }
+    .toggle input:checked + span::after { left: 20px; background: var(--accent); }
+    .bar-list { display: grid; gap: 12px; }
+    .bar-row { display: grid; grid-template-columns: minmax(88px, 140px) minmax(30px, 1fr) 52px; align-items: center; gap: 11px; font-size: 10px; }
+    .bar-name { overflow: hidden; color: var(--table-text); text-overflow: ellipsis; white-space: nowrap; }
+    .bar-track { height: 7px; overflow: hidden; border-radius: 20px; background: var(--bar-track); }
+    .bar-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent-muted), var(--accent)); }
+    .bar-value { color: var(--muted); text-align: right; font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .table-wrap { width: 100%; overflow: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 10px; white-space: nowrap; }
+    th { padding: 9px 10px; color: var(--table-head); text-align: left; font-size: 8px; font-weight: 850; letter-spacing: .15em; text-transform: uppercase; }
+    td { padding: 10px; border-top: 1px solid var(--line-soft); color: var(--table-text); }
+    tr:hover td { background: #ffffff04; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .muted { color: var(--muted); }
+    .empty { padding: 25px 12px; color: var(--muted); text-align: center; font-size: 11px; }
+    .chip { display: inline-flex; align-items: center; padding: 4px 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 8px; font-weight: 800; letter-spacing: .08em; }
+    .chip.good { border-color: color-mix(in srgb, var(--accent) 34%, var(--line)); color: var(--accent); }
+    .notice { position: fixed; right: 24px; bottom: 24px; z-index: 20; max-width: min(440px, calc(100vw - 48px)); padding: 12px 15px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 12px; color: var(--text); background: var(--notice-bg); box-shadow: 0 16px 50px #0008; font-size: 11px; opacity: 0; pointer-events: none; transform: translateY(8px); transition: .2s ease; }
+    .notice.show { opacity: 1; transform: translateY(0); }
+    .login-wrap { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 20px; background: var(--login-overlay); backdrop-filter: blur(14px); }
+    .login-card { width: min(390px, 100%); padding: 28px; border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line)); border-radius: 19px; background: var(--login-card); box-shadow: 0 24px 80px #0009; }
+    .login-card h2 { margin: 9px 0 8px; font-size: 25px; }
+    .login-card p { margin: 0 0 19px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+    .pin { width: 100%; padding: 13px 14px; border: 1px solid var(--input-line); border-radius: 10px; outline: none; color: var(--text); background: var(--input-bg); letter-spacing: .25em; }
+    .login-card .btn { width: 100%; margin-top: 11px; }
+    .login-message { min-height: 18px; margin-top: 10px; color: var(--danger); font-size: 10px; }
+    .fullscreen-panel:fullscreen { overflow: auto; padding: 25px; background: var(--bg); }
+    .fullscreen-panel.browser-full { position: fixed; inset: 0; z-index: 30; overflow: auto; padding: 22px; background: var(--bg); }
+    .fullscreen-panel.browser-full .grid.stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .footer-note { margin-top: 18px; color: var(--footer-muted); font-size: 9px; line-height: 1.7; }
+    @media (max-width: 1050px) {
+      .layout { grid-template-columns: 185px minmax(0, 1fr); }
+      .grid.stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 720px) {
+      .layout { display: block; padding-bottom: 66px; }
+      .sidebar { position: fixed; inset: auto 0 0; z-index: 10; width: 100%; height: auto; padding: 7px 8px calc(7px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); border-right: 0; background: var(--sidebar); }
+      .brand, .nav-label, .side-bottom { display: none; }
+      .nav { display: flex; justify-content: space-around; gap: 2px; }
+      .nav button { display: grid; justify-items: center; gap: 3px; padding: 7px 4px; border-radius: 9px; font-size: 8px; }
+      .nav-icon { font-size: 15px; }
+      .content { padding: 18px 14px 35px; }
+      .topbar { margin-bottom: 22px; }
+      .address { display: none; }
+      .page-head { align-items: flex-start; flex-direction: column; }
+      .grid.two, .grid.three { grid-template-columns: 1fr; }
+      .field-grid { grid-template-columns: 1fr; }
+      .card { padding: 15px; border-radius: 15px; }
+      .fullscreen-panel.browser-full { padding: 14px; }
+      .fullscreen-panel.browser-full .grid.stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 390px) {
+      .grid.stats { gap: 8px; }
+      .stat { min-height: 93px; padding: 13px; }
+      .stat-value { font-size: 22px; }
+      .connection { padding: 6px 8px; font-size: 9px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand"><div class="mark">T.</div><div><div class="brand-name">TRUFFLERR</div><div class="brand-sub">Device control</div></div></div>
+      <div class="nav-label">Workspace</div>
+      <nav class="nav" aria-label="Main navigation">
+        <button class="active" data-page="capture"><span class="nav-icon">◈</span>Capture</button>
+        <button data-page="analyzer"><span class="nav-icon">⌁</span>Analyzer</button>
+        <button data-page="network"><span class="nav-icon">⌘</span>Network</button>
+        <button data-page="files"><span class="nav-icon">▤</span>Files</button>
+        <button data-page="display"><span class="nav-icon">◐</span>Display</button>
+        <button data-page="system"><span class="nav-icon">⚙</span>System</button>
+      </nav>
+      <div class="side-bottom"><div class="device-mini"><span class="pulse"></span><span id="device-version">Trufflerr · connecting</span></div></div>
+    </aside>
+
+    <main class="content">
+      <div class="topbar">
+        <div class="top-title" id="breadcrumb">Workspace / Capture</div>
+        <div class="top-right"><span class="address mono" id="device-address">Local device</span><span class="connection"><span class="pulse"></span><span id="connection-label">Connecting</span></span></div>
+      </div>
+
+      <section class="page active" id="page-capture">
+        <div class="page-head"><div><div class="eyebrow">Control center · <span id="version">0.0.0.9</span></div><h1>Capture</h1><p class="lead">Control recording, tune the capture source and manage the live packet filter.</p></div><div><span class="state" id="state">CONNECTING</span></div></div>
+        <div class="grid stats">
+          <div class="stat"><div class="stat-label">Packets saved</div><div class="stat-value" id="packets">—</div></div>
+          <div class="stat"><div class="stat-label">Capture interface</div><div class="stat-value small" id="iface">—</div></div>
+          <div class="stat"><div class="stat-label">Current channel</div><div class="stat-value" id="channel">—</div></div>
+          <div class="stat"><div class="stat-label">Capture file</div><div class="stat-value small" id="file">—</div></div>
+        </div>
+        <div class="grid two">
+          <div class="card">
+            <div class="card-head"><div><h2>Recording controls</h2><div class="card-sub">Start a new file, resume or pause the active capture.</div></div><span class="chip" id="capture-file-state">NO FILE</span></div>
+            <div class="actions" style="margin-top:0"><button class="btn primary" id="start">▶ Start / Resume</button><button class="btn" id="pause">Ⅱ Pause</button><button class="btn danger" id="save">↧ Save capture</button></div>
+            <div class="footer-note" id="capture-hint">Capture is idle. The device continues passive analysis while Live monitor is enabled.</div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h2>Capture source</h2><div class="card-sub">Changing the source requires a device restart.</div></div><span class="chip" id="interface-change-chip">CURRENT</span></div>
+            <div class="field-grid">
+              <div class="field"><label for="source-interface">Interface</label><select id="source-interface"></select></div>
+              <div class="field"><label for="channel-preset">Channel preset</label><select id="channel-preset"></select></div>
+              <div class="field"><label for="dwell">Channel dwell</label><select id="dwell"><option value="100">100 ms</option><option value="150">150 ms</option><option value="200">200 ms</option><option value="250">250 ms</option><option value="300">300 ms</option><option value="350">350 ms</option><option value="400">400 ms</option><option value="500">500 ms</option><option value="750">750 ms</option><option value="1000">1000 ms</option><option value="1500">1500 ms</option><option value="2000">2000 ms</option></select></div>
+            </div>
+            <div class="actions"><button class="btn ghost" id="apply-interface">Apply interface & restart</button></div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><div><h2>Drop filters</h2><div class="card-sub">Kernel-level filters control which frame classes reach the capture file.</div></div><span class="chip" id="filter-state">FILTERS</span></div>
+          <div class="grid three" id="filter-toggles">
+            <label class="toggle-row"><span class="toggle-label">Drop ACK</span><span class="toggle"><input type="checkbox" data-filter="DropAck"><span></span></span></label>
+            <label class="toggle-row"><span class="toggle-label">Drop RTS</span><span class="toggle"><input type="checkbox" data-filter="DropRTS"><span></span></span></label>
+            <label class="toggle-row"><span class="toggle-label">Drop CTS</span><span class="toggle"><input type="checkbox" data-filter="DropCTS"><span></span></span></label>
+            <label class="toggle-row"><span class="toggle-label">Drop BlockAck</span><span class="toggle"><input type="checkbox" data-filter="DropBlockAck"><span></span></span></label>
+            <label class="toggle-row"><span class="toggle-label">Drop Null data</span><span class="toggle"><input type="checkbox" data-filter="DropNullData"><span></span></span></label>
+            <div class="field" style="padding:8px 0"><label for="min-length">Minimum 802.11 frame length</label><select id="min-length"><option value="0">Off</option><option value="16">16 bytes</option><option value="20">20 bytes</option><option value="24">24 bytes</option><option value="32">32 bytes</option><option value="40">40 bytes</option><option value="48">48 bytes</option><option value="56">56 bytes</option><option value="64">64 bytes</option></select></div>
+          </div>
+          <div class="actions"><button class="btn" id="apply-filters">Apply filters</button></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-analyzer">
+        <div class="fullscreen-panel" id="analyzer-panel">
+          <div class="page-head"><div><div class="eyebrow">Live telemetry</div><h1>Analyzer</h1><p class="lead">A live, full-width view of the session: protocols, traffic rate, endpoints, Wi-Fi survey and recent decoded packets.</p><div class="toggle-row" style="max-width:180px;padding:8px 0 0;border:0"><span class="toggle-label">Live monitor</span><label class="toggle"><input id="a-live-monitor" type="checkbox"><span></span></label></div></div><div class="page-head-actions"><select id="packet-filter" aria-label="Packet protocol filter" style="width:auto"><option>ALL</option></select><select id="ap-sort" aria-label="Access point sort" style="width:auto"><option value="signal">Signal</option><option value="name">Name</option><option value="clients">Clients</option></select><button class="btn ghost" id="fullscreen">⛶ Fullscreen</button><button class="btn ghost" id="reset-session">Reset session</button></div></div>
+          <div class="grid stats">
+            <div class="stat"><div class="stat-label">Session packets</div><div class="stat-value" id="a-packets">0</div></div>
+            <div class="stat"><div class="stat-label">Session data</div><div class="stat-value" id="a-bytes">0 B</div></div>
+            <div class="stat"><div class="stat-label">Average rate</div><div class="stat-value" id="a-rate">0/s</div></div>
+            <div class="stat"><div class="stat-label">Unique devices</div><div class="stat-value" id="a-devices">0</div></div>
+          </div>
+          <div class="grid two">
+            <div class="card"><div class="card-head"><div><h2>Protocol distribution</h2><div class="card-sub">Share of all packets observed in this session.</div></div></div><div class="bar-list" id="protocol-bars"><div class="empty">Waiting for traffic</div></div></div>
+            <div class="card"><div class="card-head"><div><h2>Frame types</h2><div class="card-sub">802.11 / Ethernet frame breakdown.</div></div></div><div class="bar-list" id="frame-bars"><div class="empty">Waiting for traffic</div></div></div>
+          </div>
+          <div class="grid two" style="margin-top:14px">
+            <div class="card"><div class="card-head"><div><h2>Session profile</h2><div class="card-sub">Timing, throughput, uniqueness, DNS, TCP and VLAN data.</div></div></div><div class="table-wrap" id="session-profile-table"></div></div>
+            <div class="card"><div class="card-head"><div><h2>Frame size distribution</h2><div class="card-sub">Captured frame lengths grouped into size buckets.</div></div></div><div class="bar-list" id="frame-size-bars"></div></div>
+          </div>
+          <div class="grid two" style="margin-top:14px">
+            <div class="card"><div class="card-head"><div><h2>Top talkers</h2><div class="card-sub">Transmit and receive totals.</div></div></div><div class="table-wrap" id="talkers-table"></div></div>
+            <div class="card"><div class="card-head"><div><h2>Top conversations</h2><div class="card-sub">Most active endpoint pairs.</div></div></div><div class="table-wrap" id="conversations-table"></div></div>
+          </div>
+          <div class="grid two" style="margin-top:14px">
+            <div class="card"><div class="card-head"><div><h2>DNS queries</h2><div class="card-sub">Most frequently requested domains.</div></div></div><div class="table-wrap" id="dns-table"></div></div>
+            <div class="card"><div class="card-head"><div><h2>Radio traffic</h2><div class="card-sub">Channel packet distribution and signal metrics from the live session.</div></div></div><div id="radio-summary" class="bar-list"><div class="empty">No radio observations</div></div></div>
+          </div>
+          <div class="grid two" style="margin-top:14px">
+            <div class="card"><div class="card-head"><div><h2>AP security profile</h2><div class="card-sub">Observed access points grouped by security mode.</div></div></div><div id="ap-security-summary" class="bar-list"><div class="empty">No access points observed</div></div></div>
+            <div class="card"><div class="card-head"><div><h2>APs per channel</h2><div class="card-sub">Access-point density by Wi-Fi channel.</div></div></div><div id="ap-channel-summary" class="bar-list"><div class="empty">No access points observed</div></div></div>
+          </div>
+          <div class="card" style="margin-top:14px"><div class="card-head"><div><h2>Wi-Fi access points</h2><div class="card-sub">SSID, BSSID, vendor, channel, security, signal and associated stations.</div></div><span class="chip" id="ap-count">0 ACCESS POINTS</span></div><div class="table-wrap" id="aps-table"></div></div>
+          <div class="card" style="margin-top:14px"><div class="card-head"><div><h2>Recent decoded packets</h2><div class="card-sub">Select a protocol filter above. The raw PCAPNG remains the authoritative capture.</div></div><span class="chip" id="packet-count">0 SHOWN</span></div><div class="table-wrap" id="packets-table"></div></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-network">
+        <div class="page-head"><div><div class="eyebrow">Network intelligence</div><h1>Network</h1><p class="lead">Devices, DHCP leases, DNS activity, ARP observations, IPv6 neighbors and active conversations recorded by the device.</p><div class="field" style="max-width:260px;margin-top:12px"><label for="network-interface-filter">Interface filter</label><select id="network-interface-filter"><option value="ALL">All interfaces</option></select></div></div><button class="btn ghost" id="refresh-network">↻ Refresh</button></div>
+        <div class="grid stats">
+          <div class="stat"><div class="stat-label">Devices</div><div class="stat-value" id="n-devices">0</div></div>
+          <div class="stat"><div class="stat-label">DNS records</div><div class="stat-value" id="n-dns">0</div></div>
+          <div class="stat"><div class="stat-label">ARP records</div><div class="stat-value" id="n-arp">0</div></div>
+          <div class="stat"><div class="stat-label">Conversations</div><div class="stat-value" id="n-flows">0</div></div>
+        </div>
+        <div class="grid two">
+          <div class="card"><div class="card-head"><div><h2>Discovered devices</h2><div class="card-sub">MAC address, last IP, vendor, hostname and sightings.</div></div></div><div class="table-wrap" id="devices-table"></div></div>
+          <div class="card"><div class="card-head"><div><h2>DHCP leases</h2><div class="card-sub">Client identity, requested address and lease details.</div></div></div><div class="table-wrap" id="dhcp-table"></div></div>
+        </div>
+        <div class="grid two" style="margin-top:14px">
+          <div class="card"><div class="card-head"><div><h2>DNS activity</h2><div class="card-sub">Queries, answers and response codes.</div></div></div><div class="table-wrap" id="network-dns-table"></div></div>
+          <div class="card"><div class="card-head"><div><h2>ARP observations</h2><div class="card-sub">Address changes and duplicate-IP warnings.</div></div></div><div class="table-wrap" id="arp-table"></div></div>
+        </div>
+        <div class="grid two" style="margin-top:14px">
+          <div class="card"><div class="card-head"><div><h2>IPv6 neighbors</h2><div class="card-sub">Neighbor discovery and DHCPv6 observations.</div></div></div><div class="table-wrap" id="ipv6-table"></div></div>
+          <div class="card"><div class="card-head"><div><h2>Conversations</h2><div class="card-sub">TCP/UDP endpoint pairs and observed connection state.</div></div></div><div class="table-wrap" id="network-flows-table"></div></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-files">
+        <div class="page-head"><div><div class="eyebrow">Storage browser</div><h1>Files</h1><p class="lead">Browse finalized PCAPNG recordings, explore vendor indexes, download files and run full offline analysis reports.</p></div><button class="btn ghost" id="refresh-files">↻ Refresh</button></div>
+        <div class="grid stats">
+          <div class="stat"><div class="stat-label">Finalized captures</div><div class="stat-value" id="storage-files">—</div></div>
+          <div class="stat"><div class="stat-label">Storage used</div><div class="stat-value" id="storage-used">—</div></div>
+          <div class="stat"><div class="stat-label">Free space</div><div class="stat-value" id="storage-free">—</div></div>
+          <div class="stat"><div class="stat-label">Vendor indexes</div><div class="stat-value" id="vendor-count">—</div></div>
+        </div>
+        <div class="card"><div class="card-head"><div><h2>Capture archive</h2><div class="card-sub">The currently open recording is intentionally excluded from file analysis and download.</div></div><span class="chip" id="file-count">0 FILES</span></div><div class="table-wrap" id="files-table"></div><div class="actions"><button class="btn" id="export-last">Export last capture</button><button class="btn danger" id="delete-last">Delete last capture</button></div></div>
+        <div class="card" style="margin-top:14px"><div class="card-head"><div><h2>By vendor</h2><div class="card-sub">Capture files indexed by the Wi-Fi vendor database.</div></div></div><div class="field" style="max-width:340px"><label for="vendor-select">Vendor</label><select id="vendor-select"><option value="">No vendor indexes</option></select></div><div class="table-wrap" id="vendor-captures-table" style="margin-top:14px"></div></div>
+        <div class="card" id="file-report-card" style="margin-top:14px"><div class="card-head"><div><h2>Capture report</h2><div class="card-sub" id="file-report-sub">Select Analyze on a recording to inspect its full report.</div></div><span class="chip" id="file-report-state">NOT STARTED</span></div><div id="file-report-content" class="empty">No report selected</div></div>
+      </section>
+
+      <section class="page" id="page-display">
+        <div class="page-head"><div><div class="eyebrow">Device preferences</div><h1>Display</h1><p class="lead">Adjust the physical LCD directly from the browser. The WebUI accent follows the active LCD palette.</p></div><span class="chip" id="theme-label">TEAL</span></div>
+        <div class="grid two">
+          <div class="card"><div class="card-head"><div><h2>Color palette</h2><div class="card-sub">The browser interface updates to match the LCD accent.</div></div></div><div class="field"><label for="theme">LCD color</label><select id="theme"><option>Teal</option><option>Green</option><option>Amber</option><option>Blue</option></select></div><div class="field" style="margin-top:18px"><div class="range-line"><label for="brightness">Backlight brightness</label><strong id="brightness-value">100%</strong></div><input id="brightness" type="range" min="10" max="100" step="10" value="100"></div></div>
+          <div class="card"><div class="card-head"><div><h2>LCD appearance</h2><div class="card-sub">These options apply to the physical display.</div></div></div>
+            <div class="toggle-row"><span><span class="toggle-label">Monochrome</span><div class="card-sub">Use a neutral grayscale palette across the LCD and browser interface.</div></span><label class="toggle"><input id="monochrome" type="checkbox"><span></span></label></div>
+            <div class="toggle-row"><span><span class="toggle-label">Invert colors</span><div class="card-sub">Use a matching light palette across the LCD and WebUI.</div></span><label class="toggle"><input id="invert" type="checkbox"><span></span></label></div>
+            <div class="toggle-row"><span><span class="toggle-label">Startup splash</span><div class="card-sub">Show the startup artwork on boot.</div></span><label class="toggle"><input id="splash" type="checkbox"><span></span></label></div>
+            <div class="toggle-row"><span><span class="toggle-label">Live monitor</span><div class="card-sub">Analyze traffic while not recording.</div></span><label class="toggle"><input id="live-monitor" type="checkbox"><span></span></label></div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:14px"><div class="card-head"><div><h2>LCD orientation</h2><div class="card-sub">Rotate the physical display and its controls.</div></div></div><div class="field" style="max-width:320px"><label for="rotation">Rotation</label><select id="rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></div></div>
+      </section>
+
+      <section class="page" id="page-system">
+        <div class="page-head"><div><div class="eyebrow">Maintenance</div><h1>System</h1><p class="lead">Inspect capture health and perform device-level actions.</p></div><button class="btn ghost" id="refresh-diagnostics">↻ Refresh</button></div>
+        <div class="grid two">
+          <div class="card"><div class="card-head"><div><h2>Capture diagnostics</h2><div class="card-sub">Kernel packet socket, ring-buffer and storage guard counters.</div></div></div><div class="table-wrap" id="diagnostics-table"></div></div>
+          <div class="card"><div class="card-head"><div><h2>Device actions</h2><div class="card-sub">These actions affect the whole Trufflerr device.</div></div></div><div class="actions" style="margin-top:0;display:grid"><button class="btn" id="restart-device">↻ Restart Trufflerr</button><button class="btn danger" id="exit-device">Exit application</button><button class="btn danger" id="poweroff-device">Power off device</button></div><div class="footer-note">System actions require confirmation in the browser. The current capture is flushed through the normal shutdown path.</div></div>
+        </div>
+      </section>
+
+      <p class="footer-note">WebUI is served on the automatically selected local IPv4 interface. Keep it on a trusted network; the connection uses HTTP. Use Back on the LCD to leave this menu without stopping the server.</p>
+    </main>
+  </div>
+
+  <div class="notice" id="notice" role="status" aria-live="polite"></div>
+  <div class="login-wrap" id="login-wrap" aria-hidden="false"><form class="login-card" id="login-form"><div class="eyebrow">Secure device session</div><h2>Connect to Trufflerr</h2><p>Enter the current 8-digit access PIN shown on the device display under WebUI → Access PIN. It changes whenever the server is switched OFF and ON. Spaces and dashes are ignored.</p><input class="pin" id="pin" type="password" inputmode="numeric" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="24" placeholder="••••••••" required><button class="btn primary" id="login-submit" type="submit">Connect</button><div class="login-message" id="login-message" role="alert"></div></form></div>
+
+  <script>
+    const byId = id => document.getElementById(id);
+    const loginWrap = byId("login-wrap");
+    const loginMessage = byId("login-message");
+    let statusSnapshot = null;
+    let analyzerSnapshot = null;
+    let networkSnapshot = null;
+    let filesSnapshot = [];
+    let vendorsSnapshot = [];
+    let polling = false;
+    let noticeTimer = null;
+
+    function showLogin() {
+      loginWrap.classList.remove("hidden");
+      loginWrap.setAttribute("aria-hidden", "false");
+    }
+
+    function hideLogin() {
+      loginWrap.classList.add("hidden");
+      loginWrap.setAttribute("aria-hidden", "true");
+    }
+
+    const esc = value => String(value ?? "—").replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;", "'":"&#39;"}[char]));
+    const number = value => Number(value || 0).toLocaleString();
+    const bytes = value => {
+      let amount = Number(value || 0);
+      const units = ["B", "KB", "MB", "GB", "TB"];
+      let unit = 0;
+      while (amount >= 1024 && unit < units.length - 1) { amount /= 1024; unit++; }
+      return `${amount.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+    };
+    const empty = text => `<div class="empty">${esc(text)}</div>`;
+
+    async function request(path, method = "GET", body) {
+      const response = await fetch(path, {
+        method,
+        headers: body ? { "Content-Type": "application/json" } : {},
+        body: body ? JSON.stringify(body) : undefined,
+        credentials: "same-origin",
+        cache: "no-store"
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || `Request failed (${response.status})`);
+      return data;
+    }
+
+    function toast(message) {
+      byId("notice").textContent = message;
+      byId("notice").classList.add("show");
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => byId("notice").classList.remove("show"), 3200);
+    }
+
+    function showPage(name) {
+      document.querySelectorAll(".page").forEach(page => page.classList.toggle("active", page.id === `page-${name}`));
+      document.querySelectorAll(".nav button").forEach(button => button.classList.toggle("active", button.dataset.page === name));
+      byId("breadcrumb").textContent = `Workspace / ${name[0].toUpperCase()}${name.slice(1)}`;
+      if (name === "analyzer") loadAnalyzer();
+      if (name === "network") loadNetwork();
+      if (name === "files") loadFiles();
+      if (name === "system") loadDiagnostics();
+    }
+    document.querySelectorAll(".nav button").forEach(button => button.addEventListener("click", () => showPage(button.dataset.page)));
+
+    function applyTheme(data) {
+      if (!data) return;
+      const root = document.documentElement;
+      root.dataset.theme = data.theme || "Teal";
+      root.dataset.monochrome = String(Boolean(data.monochrome));
+      root.dataset.inverted = String(Boolean(data.invertColors));
+      root.style.setProperty("--accent", data.accent || "#00d2c4");
+      root.style.setProperty("--accent-muted", data.accentMuted || "#008c84");
+      root.style.setProperty("--panel", data.panel || "#123434");
+      root.style.setProperty("--panel-alt", data.panelAlt || "#0c2020");
+      byId("theme-label").textContent = data.monochrome ? (data.invertColors ? "MONOCHROME · INVERTED" : "MONOCHROME") : `${String(data.theme || "Teal").toUpperCase()}${data.invertColors ? " · INVERTED" : ""}`;
+      byId("device-version").textContent = `Trufflerr · ${data.version || ""}`;
+      document.querySelector('meta[name="theme-color"]').setAttribute("content", data.panelAlt || "#071614");
+    }
+
+    function updateStatus(data) {
+      statusSnapshot = data;
+      applyTheme(data);
+      byId("version").textContent = data.version;
+      byId("state").textContent = data.state;
+      byId("state").className = `state ${["ERROR"].includes(data.state) ? "danger" : ["LOW DISK"].includes(data.state) ? "warn" : ""}`;
+      byId("packets").textContent = number(data.packets);
+      byId("iface").textContent = data.interface || "—";
+      byId("channel").textContent = data.channel > 0 ? `CH ${data.channel}` : "—";
+      byId("file").textContent = data.file || "—";
+      byId("capture-file-state").textContent = data.fileOpen ? (data.running ? "RECORDING" : "PAUSED") : "NO OPEN FILE";
+      byId("start").disabled = data.running || data.state === "ERROR" || data.state === "LOW DISK" || data.interfaceChanged;
+      byId("pause").disabled = !data.running;
+      byId("save").disabled = !data.fileOpen;
+      byId("connection-label").textContent = "Device connected";
+      byId("device-address").textContent = location.host;
+      byId("capture-hint").textContent = data.interfaceChanged ? "Capture source changed. Restart the device before starting a new recording." : data.storageLow ? "Storage is below the configured safety limit." : data.writeFailed ? "A write error occurred. Save and inspect the capture." : data.liveMonitor ? "Passive analysis is active while capture is idle." : "Live monitor is disabled while no recording is open.";
+      byId("interface-change-chip").textContent = data.interfaceChanged ? "RESTART REQUIRED" : "CURRENT";
+      byId("interface-change-chip").className = `chip ${data.interfaceChanged ? "" : "good"}`;
+      byId("filter-state").textContent = data.filterAvailable ? "FILTERS AVAILABLE" : "FILTERS N/A";
+      byId("filter-toggles").querySelectorAll("input[data-filter]").forEach(input => {
+        input.checked = Boolean(data.filter?.[input.dataset.filter]);
+        input.disabled = !data.filterAvailable;
+      });
+      byId("min-length").value = String(data.filter?.MinDot11Len || 0);
+      byId("min-length").disabled = !data.filterAvailable;
+      byId("theme").value = data.theme || "Teal";
+      byId("brightness").value = data.brightness || 100;
+      byId("brightness-value").textContent = `${data.brightness || 100}%`;
+      byId("monochrome").checked = Boolean(data.monochrome);
+      byId("invert").checked = Boolean(data.invertColors);
+      byId("splash").checked = Boolean(data.splashEnabled);
+      byId("live-monitor").checked = Boolean(data.liveMonitor);
+      byId("a-live-monitor").checked = Boolean(data.liveMonitor);
+      byId("rotation").value = String(data.rotation || 0);
+      fillSelect(byId("source-interface"), (data.interfaceOptions || []).map(iface => ({value: iface.Name, label: `${iface.Name} · ${iface.Kind}${iface.Driver ? ` · ${iface.Driver}` : ""}`})), data.sourceInterface);
+      fillSelect(byId("channel-preset"), (data.channelOptions || []).map(label => ({value: label, label})), data.channelPreset);
+      byId("channel-preset").disabled = data.interfaceKind !== "wifi";
+      byId("dwell").value = String(data.dwellMs || 300);
+      byId("dwell").disabled = data.interfaceKind !== "wifi";
+    }
+
+    function fillSelect(select, options, selected) {
+      const current = select.value;
+      select.innerHTML = "";
+      options.forEach(option => {
+        const node = document.createElement("option");
+        node.value = option.value;
+        node.textContent = option.label;
+        select.appendChild(node);
+      });
+      if (selected && options.some(option => option.value === selected)) select.value = selected;
+      else if (options.some(option => option.value === current)) select.value = current;
+    }
+
+    async function refreshStatus() {
+      if (polling || !loginWrap.classList.contains("hidden")) return;
+      polling = true;
+      try {
+        updateStatus(await request("/api/status"));
+      } catch (error) {
+        if (String(error.message).includes("Authentication required")) showLogin();
+        byId("connection-label").textContent = "Connection lost";
+      } finally { polling = false; }
+    }
+
+    async function action(path, body = {}) {
+      try {
+        const result = await request(path, "POST", body);
+        toast(result.message || "Settings updated.");
+        await refreshStatus();
+        return result;
+      } catch (error) { toast(error.message); throw error; }
+    }
+
+    function table(headers, rows, emptyText = "No data yet") {
+      if (!rows || rows.length === 0) return empty(emptyText);
+      return `<table><thead><tr>${headers.map(header => `<th>${esc(header)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
+    }
+    function tr(cells) { return `<tr>${cells.map(cell => `<td>${cell}</td>`).join("")}</tr>`; }
+
+    function renderBars(target, rows, total) {
+      if (!rows?.length) { target.innerHTML = empty("Waiting for traffic"); return; }
+      const max = Math.max(1, ...rows.map(row => Number(row.Packets ?? row.packets ?? 0)));
+      target.innerHTML = rows.slice(0, 10).map(row => {
+        const name = row.Name ?? row.name ?? row.Range ?? row.range ?? "Other";
+        const count = Number(row.Packets ?? row.packets ?? 0);
+        const width = Math.max(2, count / max * 100);
+        return `<div class="bar-row"><span class="bar-name" title="${esc(name)}">${esc(name)}</span><span class="bar-track"><span class="bar-fill" style="display:block;width:${width}%"></span></span><span class="bar-value">${number(count)}</span></div>`;
+      }).join("");
+    }
+
+    async function loadAnalyzer() {
+      if (!loginWrap.classList.contains("hidden")) return;
+      try {
+        const filter = byId("packet-filter").value || "ALL";
+        const sort = byId("ap-sort").value || "signal";
+        const data = await request(`/api/analyzer?filter=${encodeURIComponent(filter)}&sort=${encodeURIComponent(sort)}`);
+        analyzerSnapshot = data;
+        const report = data.report || {};
+        const tcp = report.tcp || {};
+        byId("a-packets").textContent = number(report.packets);
+        byId("a-bytes").textContent = bytes(report.bytes);
+        byId("a-rate").textContent = `${Number(report.avg_packets_per_second || 0).toFixed(1)}/s`;
+        byId("a-devices").textContent = number(report.unique_source_macs || 0);
+        renderBars(byId("protocol-bars"), report.protocols, report.packets);
+        renderBars(byId("frame-bars"), report.frame_types, report.packets);
+        renderBars(byId("frame-size-bars"), report.frame_sizes, report.packets);
+        const profileRows = [
+          ["Duration", `${Number(report.duration_seconds || 0).toFixed(1)} s`],
+          ["Average throughput", `${(Number(report.avg_bits_per_second || 0) / 1000).toFixed(1)} kbit/s`],
+          ["Peak packet rate", `${number(report.peak_packets_per_second)} pkt/s`],
+          ["Unique source IPs", number(report.unique_source_ips)],
+          ["DNS queries / replies", `${number(report.dns_queries)} / ${number(report.dns_responses)}`],
+          ["TCP SYN / SYN-ACK", `${number(tcp.syn)} / ${number(tcp.syn_ack)}`],
+          ["TCP FIN / RST", `${number(tcp.fin)} / ${number(tcp.rst)}`],
+          ["RSSI average", report.rssi ? `${Number(report.rssi.avg_dbm).toFixed(0)} dBm (${report.rssi.min_dbm}…${report.rssi.max_dbm})` : "n/a"],
+          ["VLAN IDs", (report.vlans || []).join(", ") || "n/a"],
+          ["First / last packet", `${report.first ? new Date(report.first).toLocaleTimeString() : "—"} / ${report.last ? new Date(report.last).toLocaleTimeString() : "—"}`],
+          ["Table truncation", report.truncated ? "Yes — long-tail entries were capped" : "No"]
+        ];
+        byId("session-profile-table").innerHTML = table(["Metric", "Value"], profileRows.map(row => tr([esc(row[0]), esc(row[1])])));
+        byId("talkers-table").innerHTML = table(["Endpoint", "TX packets", "TX data", "RX packets", "RX data"], (report.top_talkers || []).map(row => tr([`<span class="mono">${esc(row.endpoint)}</span>`, number(row.tx_packets), bytes(row.tx_bytes), number(row.rx_packets), bytes(row.rx_bytes)])));
+        byId("conversations-table").innerHTML = table(["Endpoints", "Protocol", "Packets", "Data"], (report.top_conversations || []).map(row => tr([`${esc(row.a)} ↔ ${esc(row.b)}`, esc(row.protocol), number(row.packets), bytes(row.bytes)])));
+        byId("dns-table").innerHTML = table(["Domain", "Queries"], (report.top_dns_queries || []).map(row => tr([esc(row.name), number(row.packets)])));
+        const radioRows = [];
+        if (report.rssi) radioRows.push({Name: `RSSI · avg ${Number(report.rssi.avg_dbm).toFixed(0)} dBm`, Packets: report.rssi.samples});
+        if (report.channels?.length) radioRows.push(...report.channels.map(row => ({Name: `Channel ${row.channel}`, Packets: row.packets})));
+        renderBars(byId("radio-summary"), radioRows, report.packets);
+        renderBars(byId("ap-security-summary"), data.apSecurity || [], (data.accessPoints || []).length);
+        renderBars(byId("ap-channel-summary"), (data.apChannelLoad || []).map(row => ({Name: `Channel ${row.channel}`, Packets: row.packets})), (data.accessPoints || []).length);
+        byId("ap-count").textContent = `${data.accessPoints?.length || 0} ACCESS POINTS`;
+        byId("aps-table").innerHTML = table(["SSID", "BSSID", "Vendor", "Band", "Channel", "Security", "PMF", "RSSI", "Best", "Clients", "Beacons", "First seen", "Last seen"], (data.accessPoints || []).map(row => tr([
+          esc(row.ssid || (row.hidden ? "<hidden>" : "")), `<span class="mono">${esc(row.bssid)}</span>`, esc(row.vendor), esc(row.band), esc(row.channel), `<span class="chip">${esc(row.security)}</span>`, esc(row.pmf), `${esc(row.rssi_dbm)} dBm`, `${esc(row.best_rssi_dbm)} dBm`, number(row.clients), number(row.beacons), esc(row.first_seen ? new Date(row.first_seen).toLocaleTimeString() : "—"), esc(row.last_seen ? new Date(row.last_seen).toLocaleTimeString() : "—")
+        ])));
+        byId("packet-count").textContent = `${data.packets?.length || 0} SHOWN`;
+        byId("packets-table").innerHTML = table(["Time", "Frame", "Protocol", "Source", "Destination", "Ports", "Length", "VLAN", "RSSI", "Channel", "Preview"], (data.packets || []).map(row => {
+          const ports = row.HasPorts ? `${row.SourcePort} → ${row.DestPort}` : "—";
+          const vlan = row.HasVLAN ? row.VLANID : "—";
+          const rssi = row.HasRSSI ? `${row.RSSI} dBm` : "—";
+          const preview = row.HexPreview || row.ASCIIPreview || "—";
+          return tr([
+            esc(new Date(row.At).toLocaleTimeString()), esc(row.Frame), `<span class="chip good">${esc(row.Protocol)}</span>`, esc(row.SourceIP || row.SourceMAC), esc(row.DestIP || row.DestMAC), esc(ports), `${number(row.Length)} B`, esc(vlan), esc(rssi), row.Channel ? `CH ${number(row.Channel)}` : "—", `<span class="mono" title="${esc(row.ASCIIPreview || "")}">${esc(String(preview).slice(0, 40))}</span>`
+          ]);
+        }));
+        fillSelect(byId("packet-filter"), (data.protocolFilters || ["ALL"]).map(label => ({value: label, label})), filter);
+      } catch (error) { if (String(error.message).includes("Authentication required")) showLogin(); else toast(error.message); }
+    }
+
+    async function loadNetwork() {
+      if (!loginWrap.classList.contains("hidden")) return;
+      try {
+        networkSnapshot = await request("/api/network");
+        const names = new Set(["ALL"]);
+        for (const listName of ["devices", "dhcp", "dns", "arp", "ipv6", "conversations"]) {
+          for (const row of networkSnapshot[listName] || []) if (row.Interface) names.add(row.Interface);
+        }
+        const selected = byId("network-interface-filter").value || "ALL";
+        fillSelect(byId("network-interface-filter"), [...names].sort().map(name => ({value: name, label: name === "ALL" ? "All interfaces" : name})), selected);
+        renderNetwork();
+      } catch (error) { toast(error.message); }
+    }
+
+    function renderNetwork() {
+      if (!networkSnapshot) return;
+      const filter = byId("network-interface-filter").value || "ALL";
+      const scoped = list => (list || []).filter(row => filter === "ALL" || row.Interface === filter);
+      const devices = scoped(networkSnapshot.devices);
+      const dhcp = scoped(networkSnapshot.dhcp);
+      const dns = scoped(networkSnapshot.dns);
+      const arp = scoped(networkSnapshot.arp);
+      const ipv6 = scoped(networkSnapshot.ipv6);
+      const conversations = scoped(networkSnapshot.conversations);
+      byId("n-devices").textContent = number(devices.length);
+      byId("n-dns").textContent = number(dns.length);
+      byId("n-arp").textContent = number(arp.length);
+      byId("n-flows").textContent = number(conversations.length);
+      byId("devices-table").innerHTML = table(["MAC", "IP", "Vendor", "Hostname", "Interface", "Sightings", "First seen", "Last seen"], devices.map(row => tr([`<span class="mono">${esc(row.MAC)}</span>`, esc(row.LastIP), esc(row.Vendor), esc(row.Hostname), esc(row.Interface), number(row.Sightings), esc(row.FirstSeen ? new Date(row.FirstSeen).toLocaleString() : "—"), esc(row.LastSeen ? new Date(row.LastSeen).toLocaleString() : "—")])));
+      byId("dhcp-table").innerHTML = table(["Client MAC", "Client IP", "Requested IP", "Hostname", "Server", "Message", "Lease", "Interface", "Last seen"], dhcp.map(row => tr([`<span class="mono">${esc(row.ClientMAC)}</span>`, esc(row.ClientIP), esc(row.RequestedIP), esc(row.Hostname), esc(row.ServerIP), esc(row.Message), row.LeaseSeconds ? `${number(row.LeaseSeconds)} s` : "—", esc(row.Interface), esc(row.LastSeen ? new Date(row.LastSeen).toLocaleString() : "—")] )));
+      byId("network-dns-table").innerHTML = table(["Domain", "Type", "Client", "DNS server", "Answers", "RCode", "Response", "Interface", "Seen"], dns.map(row => tr([esc(row.Domain), esc(row.QueryType), esc(row.ClientIP), esc(row.ServerIP), esc(row.Answers), esc(row.ResponseCode), row.IsResponse ? `${number(row.ResponseMS)} ms` : "Pending", esc(row.Interface), esc(row.FirstSeen ? new Date(row.FirstSeen).toLocaleString() : "—")] )));
+      byId("arp-table").innerHTML = table(["IP", "MAC", "Vendor", "Operation", "Previous MAC", "State", "Interface", "First seen", "Last seen"], arp.map(row => tr([esc(row.IP), `<span class="mono">${esc(row.MAC)}</span>`, esc(row.Vendor), esc(row.Operation), esc(row.Previous), row.Conflict ? '<span class="state danger">CONFLICT</span>' : '<span class="chip good">NORMAL</span>', esc(row.Interface), esc(row.FirstSeen ? new Date(row.FirstSeen).toLocaleString() : "—"), esc(row.LastSeen ? new Date(row.LastSeen).toLocaleString() : "—")] )));
+      byId("ipv6-table").innerHTML = table(["Kind", "Address", "MAC", "Detail", "Interface", "Count", "First seen", "Last seen"], ipv6.map(row => tr([esc(row.Kind), `<span class="mono">${esc(row.Address)}</span>`, esc(row.MAC), esc(row.Detail), esc(row.Interface), number(row.Count), esc(row.FirstSeen ? new Date(row.FirstSeen).toLocaleString() : "—"), esc(row.LastSeen ? new Date(row.LastSeen).toLocaleString() : "—")] )));
+      byId("network-flows-table").innerHTML = table(["Protocol", "Endpoint A", "Endpoint B", "Packets A>B", "Packets B>A", "Bytes A>B", "Bytes B>A", "State", "Interface", "Last seen"], conversations.map(row => tr([esc(row.Protocol), esc(row.EndpointA), esc(row.EndpointB), number(row.PacketsAB), number(row.PacketsBA), bytes(row.BytesAB), bytes(row.BytesBA), esc(row.State), esc(row.Interface), esc(row.LastSeen ? new Date(row.LastSeen).toLocaleString() : "—")] )));
+    }
+
+    async function loadFiles() {
+      if (!loginWrap.classList.contains("hidden")) return;
+      try {
+        const [files, vendors, storage] = await Promise.all([
+          request("/api/files"), request("/api/files/vendors"), request("/api/storage")
+        ]);
+        filesSnapshot = files;
+        vendorsSnapshot = vendors;
+        byId("file-count").textContent = `${filesSnapshot.length} FILES`;
+        byId("storage-files").textContent = storage.available ? number(storage.files) : "n/a";
+        byId("storage-used").textContent = storage.available ? bytes(storage.bytes) : "n/a";
+        byId("storage-free").textContent = storage.available ? bytes(storage.freeBytes) : "n/a";
+        byId("vendor-count").textContent = number(vendorsSnapshot.length);
+        byId("files-table").innerHTML = table(["Capture", "Size", "Modified", "Actions"], filesSnapshot.map(file => tr([
+          `<span class="mono">${esc(file.name)}</span>`, bytes(file.size), esc(new Date(file.modified).toLocaleString()),
+          `<button class="btn small" data-analyze="${esc(file.name)}">Analyze</button> <button class="btn small ghost" data-export-report="${esc(file.name)}">Export report</button> <a class="btn small ghost" download href="/api/files/download?name=${encodeURIComponent(file.name)}">Download PCAPNG</a>`
+        ])), "No finalized captures found");
+        byId("files-table").querySelectorAll("button[data-analyze]").forEach(button => button.addEventListener("click", () => analyzeFile(button.dataset.analyze)));
+        byId("files-table").querySelectorAll("button[data-export-report]").forEach(button => button.addEventListener("click", () => exportFileReport(button.dataset.exportReport)));
+        fillSelect(byId("vendor-select"), vendorsSnapshot.map(vendor => ({value: vendor.name, label: `${vendor.name} · ${vendor.captures.length}`})), vendorsSnapshot[0]?.name || "");
+        renderVendorCaptures();
+      } catch (error) { toast(error.message); }
+    }
+
+    function renderVendorCaptures() {
+      const vendor = vendorsSnapshot.find(item => item.name === byId("vendor-select").value);
+      const captures = vendor?.captures || [];
+      byId("vendor-captures-table").innerHTML = table(["Capture", "Size", "Modified", "Actions"], captures.map(file => tr([
+        `<span class="mono">${esc(file.name)}</span>`, bytes(file.size), esc(new Date(file.modified).toLocaleString()),
+        `<button class="btn small" data-vendor-analyze="${esc(file.name)}">Analyze</button> <a class="btn small ghost" download href="/api/files/download?name=${encodeURIComponent(file.name)}">Download PCAPNG</a>`
+      ])), "No captures indexed for this vendor");
+      byId("vendor-captures-table").querySelectorAll("button[data-vendor-analyze]").forEach(button => button.addEventListener("click", () => analyzeFile(button.dataset.vendorAnalyze)));
+    }
+
+    async function analyzeFile(name) {
+      byId("file-report-sub").textContent = name;
+      byId("file-report-state").textContent = "ANALYZING";
+      byId("file-report-content").innerHTML = empty("Reading capture file…");
+      for (let attempt = 0; attempt < 120; attempt++) {
+        try {
+          const data = await request("/api/files/analyze", "POST", {label: name});
+          byId("file-report-state").textContent = data.state;
+          if (data.state === "READY") {
+            renderFileReport(data.report);
+            return true;
+          }
+          if (data.state === "ERROR") {
+            byId("file-report-content").textContent = data.error || "Analysis failed.";
+            return false;
+          }
+          byId("file-report-content").innerHTML = empty(`Analyzing… ${data.progress || 0}%`);
+          await new Promise(resolve => setTimeout(resolve, 750));
+        } catch (error) {
+          byId("file-report-state").textContent = "ERROR";
+          byId("file-report-content").textContent = error.message;
+          return false;
+        }
+      }
+      byId("file-report-state").textContent = "TIMEOUT";
+      byId("file-report-content").textContent = "Analysis is taking longer than expected. Select Analyze again to check progress.";
+      return false;
+    }
+
+    async function exportFileReport(name) {
+      if (!await analyzeFile(name)) return;
+      try {
+        const result = await request("/api/files/export-report", "POST", {label: name});
+        toast(result.message || "Report exported.");
+      } catch (error) { toast(error.message); }
+    }
+
+    function renderFileReport(report) {
+      const traffic = report.traffic || {};
+      const tcp = traffic.tcp || {};
+      const summary = `<div class="grid stats"><div class="stat"><div class="stat-label">Packets</div><div class="stat-value">${number(traffic.packets)}</div></div><div class="stat"><div class="stat-label">Data</div><div class="stat-value">${bytes(traffic.bytes)}</div></div><div class="stat"><div class="stat-label">Unique MACs / IPs</div><div class="stat-value">${number(traffic.unique_source_macs)} / ${number(traffic.unique_source_ips)}</div></div><div class="stat"><div class="stat-label">Skipped</div><div class="stat-value">${number(report.skipped_packets)}</div></div></div>`;
+      const protocols = `<div class="card"><h3>Protocols</h3><div class="bar-list" style="margin-top:15px">${(traffic.protocols || []).map(row => `<div class="bar-row"><span class="bar-name">${esc(row.name)}</span><span class="bar-track"><span class="bar-fill" style="display:block;width:${traffic.packets ? Math.max(2, row.packets / traffic.packets * 100) : 0}%"></span></span><span class="bar-value">${number(row.packets)}</span></div>`).join("") || empty("No protocol data")}</div></div>`;
+      const talkers = table(["Endpoint", "TX packets", "TX", "RX packets", "RX"], (traffic.top_talkers || []).map(row => tr([esc(row.endpoint), number(row.tx_packets), bytes(row.tx_bytes), number(row.rx_packets), bytes(row.rx_bytes)])));
+      const conversations = table(["Endpoints", "Protocol", "Packets", "Data"], (traffic.top_conversations || []).map(row => tr([`${esc(row.a)} ↔ ${esc(row.b)}`, esc(row.protocol), number(row.packets), bytes(row.bytes)])));
+      const dns = table(["Domain", "Queries"], (traffic.top_dns_queries || []).map(row => tr([esc(row.name), number(row.packets)])));
+      const frames = table(["Frame type", "Packets"], (traffic.frame_types || []).map(row => tr([esc(row.name), number(row.packets)])));
+      const sizes = table(["Frame size", "Packets"], (traffic.frame_sizes || []).map(row => tr([esc(row.range), number(row.packets)])));
+      const profile = table(["Metric", "Value"], [
+        ["Duration", `${Number(traffic.duration_seconds || 0).toFixed(1)} s`],
+        ["Average packet rate", `${Number(traffic.avg_packets_per_second || 0).toFixed(2)} pkt/s`],
+        ["Average throughput", `${(Number(traffic.avg_bits_per_second || 0) / 1000).toFixed(1)} kbit/s`],
+        ["Peak rate", `${number(traffic.peak_packets_per_second)} pkt/s`],
+        ["DNS queries / replies", `${number(traffic.dns_queries)} / ${number(traffic.dns_responses)}`],
+        ["TCP SYN / SYN-ACK", `${number(tcp.syn)} / ${number(tcp.syn_ack)}`],
+        ["TCP FIN / RST", `${number(tcp.fin)} / ${number(tcp.rst)}`],
+        ["VLAN IDs", (traffic.vlans || []).join(", ") || "n/a"],
+        ["Link types", (report.link_types || []).join(", ") || "n/a"]
+      ].map(row => tr([esc(row[0]), esc(row[1])])));
+      const aps = table(["SSID", "BSSID", "Vendor", "Channel", "Security", "RSSI", "Clients", "Beacons"], (report.access_points || []).map(row => tr([esc(row.ssid), esc(row.bssid), esc(row.vendor), esc(row.channel), esc(row.security), `${esc(row.rssi_dbm)} dBm`, number(row.clients), number(row.beacons)])));
+      const security = table(["Security", "Access points"], (report.ap_security || []).map(row => tr([esc(row.name), number(row.packets)])));
+      const channelLoad = table(["Channel", "Access points"], (report.ap_channel_load || []).map(row => tr([number(row.channel), number(row.packets)])));
+      byId("file-report-content").innerHTML = `${summary}<div class="grid two" style="margin-top:14px">${protocols}<div class="card"><h3>Capture profile</h3><div class="table-wrap" style="margin-top:12px">${profile}</div></div></div><div class="grid two" style="margin-top:14px"><div class="card"><h3>Top talkers</h3><div class="table-wrap" style="margin-top:12px">${talkers}</div></div><div class="card"><h3>Top conversations</h3><div class="table-wrap" style="margin-top:12px">${conversations}</div></div></div><div class="grid two" style="margin-top:14px"><div class="card"><h3>DNS queries</h3><div class="table-wrap" style="margin-top:12px">${dns}</div></div><div class="card"><h3>Frame types and sizes</h3><div class="table-wrap" style="margin-top:12px">${frames}${sizes}</div></div></div><div class="grid two" style="margin-top:14px"><div class="card"><h3>AP security</h3><div class="table-wrap" style="margin-top:12px">${security}</div></div><div class="card"><h3>AP channel load</h3><div class="table-wrap" style="margin-top:12px">${channelLoad}</div></div></div><div class="card" style="margin-top:14px"><h3>Access points</h3><div class="table-wrap" style="margin-top:12px">${aps}</div></div>${report.warning ? `<p class="footer-note">${esc(report.warning)}</p>` : ""}`;
+    }
+
+    async function loadDiagnostics() {
+      if (!loginWrap.classList.contains("hidden")) return;
+      try {
+        const data = await request("/api/diagnostics");
+        const rows = Object.entries(data).map(([key, value]) => tr([esc(key.replace(/[A-Z]/g, match => ` ${match}`).trim()), typeof value === "boolean" ? (value ? '<span class="chip good">YES</span>' : '<span class="chip">NO</span>') : esc(typeof value === "number" && key.toLowerCase().includes("bytes") ? bytes(value) : numberOrString(value))]));
+        byId("diagnostics-table").innerHTML = table(["Metric", "Value"], rows);
+      } catch (error) { toast(error.message); }
+    }
+    function numberOrString(value) { return typeof value === "number" ? number(value) : value; }
+
+    async function saveDisplay(payload) {
+      try { updateStatus(await request("/api/settings", "POST", payload)); toast("Display setting updated."); }
+      catch (error) { toast(error.message); }
+    }
+
+    byId("login-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      if (byId("login-submit").disabled) return;
+      loginMessage.textContent = "";
+      const pinField = byId("pin");
+      const submitButton = byId("login-submit");
+      let loginAccepted = false;
+      submitButton.disabled = true;
+      submitButton.textContent = "Connecting…";
+      try {
+        const login = await request("/api/login", "POST", {pin: pinField.value});
+        loginAccepted = login.ok === true;
+        if (!loginAccepted) throw new Error("The device did not confirm the login.");
+        const status = await request("/api/status");
+        updateStatus(status);
+        hideLogin();
+        pinField.value = "";
+        showPage("capture");
+      } catch (error) {
+        const message = String(error.message || "Login failed.");
+        loginMessage.textContent = loginAccepted
+          ? `PIN accepted, but the device workspace could not be loaded: ${message}`
+          : message;
+      } finally {
+        submitButton.disabled = false;
+        submitButton.textContent = "Connect";
+      }
+    });
+
+    byId("start").addEventListener("click", () => action("/api/capture/start"));
+    byId("pause").addEventListener("click", () => action("/api/capture/pause"));
+    byId("save").addEventListener("click", () => action("/api/capture/save"));
+    byId("apply-interface").addEventListener("click", async () => {
+      const name = byId("source-interface").value;
+      if (!name || name === statusSnapshot?.sourceInterface) { toast("Select another capture interface first."); return; }
+      if (!confirm(`Apply ${name} and restart Trufflerr?`)) return;
+      await action("/api/settings/interface", {name});
+    });
+    byId("channel-preset").addEventListener("change", async event => {
+      await action("/api/settings/channels", {label: event.target.value});
+    });
+    byId("dwell").addEventListener("change", async event => {
+      await action("/api/settings/dwell", {milliseconds: Number(event.target.value)});
+    });
+    byId("apply-filters").addEventListener("click", async () => {
+      const filter = {MinDot11Len: Number(byId("min-length").value)};
+      byId("filter-toggles").querySelectorAll("input[data-filter]").forEach(input => { filter[input.dataset.filter] = input.checked; });
+      await action("/api/settings/filter", {filter});
+    });
+    byId("packet-filter").addEventListener("change", loadAnalyzer);
+    byId("ap-sort").addEventListener("change", loadAnalyzer);
+    byId("a-live-monitor").addEventListener("change", event => saveDisplay({liveMonitor: event.target.checked}));
+    byId("network-interface-filter").addEventListener("change", renderNetwork);
+    byId("vendor-select").addEventListener("change", renderVendorCaptures);
+    byId("reset-session").addEventListener("click", async () => {
+      if (!confirm("Reset live session statistics, packet history and the Wi-Fi survey?")) return;
+      await action("/api/session/reset");
+      await loadAnalyzer();
+    });
+    byId("fullscreen").addEventListener("click", async () => {
+      const panel = byId("analyzer-panel");
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else if (panel.requestFullscreen) await panel.requestFullscreen();
+        else panel.classList.toggle("browser-full");
+      } catch { panel.classList.toggle("browser-full"); }
+    });
+    document.addEventListener("fullscreenchange", () => { byId("fullscreen").textContent = document.fullscreenElement ? "⛶ Exit fullscreen" : "⛶ Fullscreen"; });
+    byId("refresh-network").addEventListener("click", loadNetwork);
+    byId("refresh-files").addEventListener("click", loadFiles);
+    byId("refresh-diagnostics").addEventListener("click", loadDiagnostics);
+    byId("export-last").addEventListener("click", async () => { if (confirm("Export a copy of the last capture?")) { await action("/api/files/export-last"); await loadFiles(); } });
+    byId("delete-last").addEventListener("click", async () => { if (confirm("Permanently delete the last capture? This cannot be undone.")) { await action("/api/files/delete-last"); await loadFiles(); } });
+
+    byId("theme").addEventListener("change", event => saveDisplay({theme: event.target.value}));
+    byId("brightness").addEventListener("change", event => saveDisplay({brightness: Number(event.target.value)}));
+    byId("monochrome").addEventListener("change", event => saveDisplay({monochrome: event.target.checked}));
+    byId("invert").addEventListener("change", event => saveDisplay({invertColors: event.target.checked}));
+    byId("splash").addEventListener("change", event => saveDisplay({splashEnabled: event.target.checked}));
+    byId("live-monitor").addEventListener("change", event => saveDisplay({liveMonitor: event.target.checked}));
+    byId("rotation").addEventListener("change", event => saveDisplay({rotation: Number(event.target.value)}));
+
+    byId("restart-device").addEventListener("click", async () => { if (confirm("Restart Trufflerr now?")) await action("/api/system/restart"); });
+    byId("exit-device").addEventListener("click", async () => { if (confirm("Exit the Trufflerr application?")) await action("/api/system/exit"); });
+    byId("poweroff-device").addEventListener("click", async () => { if (confirm("Power off the device?")) await action("/api/system/poweroff"); });
+
+    async function refreshVisiblePage() {
+      const current = document.querySelector(".page.active")?.id?.replace("page-", "");
+      if (current === "analyzer") await loadAnalyzer();
+      if (current === "network") await loadNetwork();
+    }
+
+    refreshStatus().then(() => {
+      if (loginWrap.classList.contains("hidden")) {
+        loadAnalyzer();
+        fillSelect(byId("packet-filter"), [{value:"ALL",label:"ALL"}], "ALL");
+      }
+    });
+    setInterval(async () => {
+      if (!loginWrap.classList.contains("hidden")) return;
+      await refreshStatus();
+      await refreshVisiblePage();
+    }, 2500);
+  </script>
+</body>
+</html>

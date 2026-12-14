@@ -1,7 +1,7 @@
 # Trufflerr
 
 <p align="center">
-  <img src="assets/trufflerr-logo.jpg" alt="Trufflerr project logo: Go Gopher with a yellow megaphone" width="220">
+  <img src="assets/logo.jpg" alt="Trufflerr project logo: Go Gopher with a yellow megaphone" width="220">
 </p>
 
 <p align="center">
@@ -14,7 +14,7 @@
   <img alt="Target" src="https://img.shields.io/badge/target-ARMv6-success">
   <img alt="Capture" src="https://img.shields.io/badge/capture-Wi--Fi%20%2B%20Ethernet-blue">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Release" src="https://img.shields.io/badge/release-0.0.0.8-orange">
+  <img alt="Release" src="https://img.shields.io/badge/release-0.0.0.9-orange">
 </p>
 
 Trufflerr turns a small Linux device into a self-contained packet-capture appliance. Capture 802.11 traffic through a compatible Wi-Fi adapter in monitor mode, or collect Ethernet frames from a wired interface. Review packets and network activity on the device, and save recordings as standard PCAPNG files.
@@ -29,6 +29,7 @@ Trufflerr turns a small Linux device into a self-contained packet-capture applia
 - **Capture diagnostics** — monitor packet counters, drops, write errors, recording status, and storage health.
 - **Local network history** — retain observed devices and protocol activity locally, with MAC vendor lookup from an embedded OUI database.
 - **Standalone LCD interface** — operate capture, analysis, files, and settings using the display, joystick, and hardware buttons.
+- **WebUI** — toggle the browser server on or off from the LCD; it automatically binds to the default-route IPv4 interface. The browser exposes capture, full-screen live analysis, network intelligence, PCAPNG management, display preferences, diagnostics, and system actions.
 
 The [Trufflerr Wiki](https://github.com/3b1rd/trufflerr/wiki) contains the full user and technical documentation.
 Start with the [Installation guide](https://github.com/3b1rd/trufflerr/wiki/Installation) to set up Trufflerr on a Raspberry Pi.

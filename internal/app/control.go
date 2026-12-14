@@ -258,6 +258,85 @@ func (c *Controller) ChannelLabel() string {
 	return c.presets[c.preset].label
 }
 
+func (c *Controller) ChannelPresets() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	labels := make([]string, 0, len(c.presets))
+	for _, preset := range c.presets {
+		labels = append(labels, preset.label)
+	}
+	return labels
+}
+
+func (c *Controller) SetChannelPreset(label string) bool {
+	c.mu.Lock()
+	changed := false
+	for index, preset := range c.presets {
+		if preset.label == label {
+			changed = c.preset != index
+			c.preset = index
+			break
+		}
+	}
+	c.mu.Unlock()
+	if changed {
+		c.notifyChange()
+	}
+	for _, preset := range c.ChannelPresets() {
+		if preset == label {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Controller) SetDwellMS(milliseconds int) bool {
+	if milliseconds < int(dwellMin.Milliseconds()) {
+		milliseconds = int(dwellMin.Milliseconds())
+	}
+	if milliseconds > int(dwellMax.Milliseconds()) {
+		milliseconds = int(dwellMax.Milliseconds())
+	}
+	milliseconds = ((milliseconds + 25) / 50) * 50
+	c.mu.Lock()
+	changed := c.dwell != time.Duration(milliseconds)*time.Millisecond
+	c.dwell = time.Duration(milliseconds) * time.Millisecond
+	c.mu.Unlock()
+	if changed {
+		c.notifyChange()
+	}
+	return changed
+}
+
+func (c *Controller) InterfaceOptions() []wifiInterface {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]wifiInterface(nil), c.interfaces...)
+}
+
+func (c *Controller) SelectInterface(name string) error {
+	if captureRunning.Load() || captureFileOpen() {
+		return fmt.Errorf("pause and save the active capture before changing interfaces")
+	}
+	changed := false
+	c.mu.Lock()
+	for _, iface := range c.interfaces {
+		if iface.Name == name {
+			kind := normalizeInterfaceKind(iface.Kind)
+			changed = c.selectedIface != iface.Name || c.selectedKind != kind
+			c.selectedIface = iface.Name
+			c.selectedKind = kind
+			c.mu.Unlock()
+			if changed {
+				c.notifyChange()
+			}
+			return nil
+		}
+	}
+	c.mu.Unlock()
+	return fmt.Errorf("capture interface %q is unavailable", name)
+}
+
 // CycleChannels steps through the channel presets, wrapping around.
 func (c *Controller) CycleChannels(dir int) {
 	c.mu.Lock()

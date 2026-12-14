@@ -84,6 +84,7 @@ type ui struct {
 	networkCounts          [6]int
 	networkInterfaceFilter string
 	filterMode             string
+	webUI                  *webUIServer
 	apSort                 APSort
 	key3RestartAt          time.Time
 }
@@ -639,6 +640,73 @@ func (u *ui) diagnosticsItem() *menuItem {
 	}
 }
 
+func (u *ui) webUIFolder() *menuItem {
+	item := folder("WebUI", iconWeb)
+	item.value = func() string {
+		running, _, _, _ := u.webUI.Snapshot()
+		if running {
+			return "ON"
+		}
+		return "OFF"
+	}
+	item.childrenFn = u.webUIItems
+	return item
+}
+
+func (u *ui) webUIItems() []*menuItem {
+	toggle := &menuItem{
+		icon: staticIcon(iconPower), label: "WebUI server", adjustable: true,
+		value: func() string {
+			running, _, _, _ := u.webUI.Snapshot()
+			if running {
+				return "ON"
+			}
+			return "OFF"
+		},
+		do: func(a action) {
+			if a != actPress && a != actLeft && a != actRight {
+				return
+			}
+			running, _, _, _ := u.webUI.Snapshot()
+			if running {
+				if err := u.webUI.Stop(); err != nil {
+					u.setNotice("WEBUI STOP FAILED")
+					log.Printf("stop WebUI: %v", err)
+				} else {
+					u.setNotice("WEBUI OFF")
+				}
+			} else if err := u.webUI.StartAuto(u.ctl); err != nil {
+				u.setNotice("WEBUI START FAILED")
+				log.Printf("start WebUI on automatic interface: %v", err)
+			} else {
+				u.setNotice("WEBUI ON")
+			}
+			u.reloadPage()
+		},
+		hint: "OK:toggle ON/OFF",
+	}
+	items := []*menuItem{toggle}
+
+	running, _, _, _ := u.webUI.Snapshot()
+	if running {
+		items = append(items,
+			valueItem(iconNetwork, "Interface", func() string {
+				_, current, _, _ := u.webUI.Snapshot()
+				return current
+			}),
+			valueItem(iconGlobe, "IP", func() string {
+				_, _, current, _ := u.webUI.Snapshot()
+				return strings.TrimPrefix(current, "http://")
+			}),
+			valueItem(iconShield, "Access PIN", func() string {
+				_, _, _, current := u.webUI.Snapshot()
+				return current
+			}),
+		)
+	}
+	return items
+}
+
 func (u *ui) systemItems() []*menuItem {
 	ctl := u.ctl
 	restartItem := u.confirmItem(iconRestart, "Restart", func() { u.requestServiceRestart() })
@@ -658,10 +726,11 @@ func (u *ui) systemItems() []*menuItem {
 //	Network     interface filter, Devices, IP Protocols (DHCP/DNS/ARP/IPv6), Connections
 //	Files       PCAP browser, by-vendor browser, last capture export/delete, disk usage
 //	Diagnostics capture, packet-socket, ring-buffer and storage-guard health (also KEY2)
+//	WebUI      local browser control panel
 //	Display     brightness, color, monochrome, invert, rotation, startup splash
 //	System      restart, exit, power off
 func newUI(ctl *Controller) *ui {
-	u := &ui{ctl: ctl, title: "HOME", filterMode: "ALL", networkInterfaceFilter: "ALL"}
+	u := &ui{ctl: ctl, title: "HOME", filterMode: "ALL", networkInterfaceFilter: "ALL", webUI: newWebUIServer()}
 
 	captureItems := []*menuItem{
 		u.captureControlItem(),
@@ -697,6 +766,7 @@ func newUI(ctl *Controller) *ui {
 		section("Network", iconNetwork, blank, u.networkItems()...),
 		section("Files", iconFolder, blank, u.filesItems()...),
 		u.diagnosticsItem(),
+		u.webUIFolder(),
 		section("Display", iconDisplay, ctl.Theme, u.displayItems()...),
 		section("System", iconGear, blank, u.systemItems()...),
 	}
