@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -33,8 +34,23 @@ const (
 
 // VendorCaptureEntry is one capture reference stored in a vendor .conf file.
 type VendorCaptureEntry struct {
-	Filename string
-	Size     int64
+	Filename        string
+	Size            int64
+	Latitude        float64
+	Longitude       float64
+	HDOP            float64
+	Satellites      int
+	GPSObservations int
+	LastGPSFix      time.Time
+}
+
+type VendorGPSMeta struct {
+	Latitude     float64
+	Longitude    float64
+	HDOP         float64
+	Satellites   int
+	Observations int
+	LastSeen     time.Time
 }
 
 // ListVendorConfigFiles returns the names of flat vendor .conf files in
@@ -84,6 +100,10 @@ func ReadVendorConfig(name string) ([]VendorCaptureEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	gpsMeta, err := readIndexGPSMeta(path)
+	if err != nil {
+		return nil, err
+	}
 
 	filenames := make([]string, 0, len(entries))
 	for filename := range entries {
@@ -93,7 +113,12 @@ func ReadVendorConfig(name string) ([]VendorCaptureEntry, error) {
 
 	result := make([]VendorCaptureEntry, 0, len(filenames))
 	for _, filename := range filenames {
-		result = append(result, VendorCaptureEntry{Filename: filename, Size: entries[filename]})
+		entry := VendorCaptureEntry{Filename: filename, Size: entries[filename]}
+		if meta, ok := gpsMeta[filename]; ok {
+			entry.Latitude, entry.Longitude, entry.HDOP = meta.Latitude, meta.Longitude, meta.HDOP
+			entry.Satellites, entry.GPSObservations, entry.LastGPSFix = meta.Satellites, meta.Observations, meta.LastSeen
+		}
+		result = append(result, entry)
 	}
 	return result, nil
 }
@@ -120,29 +145,58 @@ func EnsureStorageDirs() error {
 type VendorIndex struct {
 	mu              sync.Mutex
 	touchedVendors  map[string]bool
+	gpsMeta         map[string]VendorGPSMeta
+	gpsLastUpdate   map[string]time.Time
 	currentPcapPath string
 }
 
 // BeginCaptureFile resets per-file vendor bookkeeping and points new
 // sightings at the newly opened pcapng file. The previous file must be
 // flushed before this is called.
-func NewVendorIndex() *VendorIndex { return &VendorIndex{touchedVendors: map[string]bool{}} }
+func NewVendorIndex() *VendorIndex {
+	return &VendorIndex{touchedVendors: map[string]bool{}, gpsMeta: map[string]VendorGPSMeta{}, gpsLastUpdate: map[string]time.Time{}}
+}
 
 func (t *VendorIndex) BeginCaptureFile(path string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.currentPcapPath = path
 	t.touchedVendors = make(map[string]bool)
+	t.gpsMeta = make(map[string]VendorGPSMeta)
+	t.gpsLastUpdate = make(map[string]time.Time)
 }
 
 // NoteVendorSighting is called from the capture path whenever a frame's BSSID
 // resolves to a known vendor. It writes the entry immediately on first sight;
 // VendorIndex.Flush updates it with the final capture-file size on close.
 func (t *VendorIndex) NoteVendorSighting(vendor string) {
+	t.noteVendorSighting(vendor, nil)
+}
+
+// NoteVendorSightingGPS enriches the current vendor/capture index with the
+// latest valid receiver position. GPS metadata is written at Flush, not on
+// every beacon, so the capture hot path remains lightweight.
+func (t *VendorIndex) NoteVendorSightingGPS(vendor string, gps *GPSObservation) {
+	t.noteVendorSighting(vendor, gps)
+}
+
+func (t *VendorIndex) noteVendorSighting(vendor string, gps *GPSObservation) {
 	t.mu.Lock()
 	alreadySeen := t.touchedVendors[vendor]
 	t.touchedVendors[vendor] = true
 	pcapPath := t.currentPcapPath
+	if gps != nil && gps.HasValidPosition() {
+		last, seen := t.gpsLastUpdate[vendor]
+		if !seen || gps.ObservedAt.Sub(last) >= 10*time.Second {
+			meta := t.gpsMeta[vendor]
+			meta.Latitude, meta.Longitude, meta.HDOP = gps.Latitude, gps.Longitude, gps.HDOP
+			meta.Satellites = gps.Satellites
+			meta.Observations++
+			meta.LastSeen = gps.ObservedAt
+			t.gpsMeta[vendor] = meta
+			t.gpsLastUpdate[vendor] = gps.ObservedAt
+		}
+	}
 	t.mu.Unlock()
 
 	if alreadySeen || pcapPath == "" {
@@ -159,8 +213,12 @@ func (t *VendorIndex) NoteVendorSighting(vendor string) {
 func (t *VendorIndex) Flush() {
 	t.mu.Lock()
 	vendors := make([]string, 0, len(t.touchedVendors))
+	gpsMeta := make(map[string]VendorGPSMeta, len(t.gpsMeta))
 	for v := range t.touchedVendors {
 		vendors = append(vendors, v)
+	}
+	for v, meta := range t.gpsMeta {
+		gpsMeta[v] = meta
 	}
 	pcapPath := t.currentPcapPath
 	t.mu.Unlock()
@@ -171,6 +229,12 @@ func (t *VendorIndex) Flush() {
 	for _, v := range vendors {
 		if err := updateVendorIndex(v, pcapPath); err != nil {
 			fmt.Fprintf(os.Stderr, "vendor index flush for %q failed: %v\n", v, err)
+			continue
+		}
+		if meta, ok := gpsMeta[v]; ok && meta.Observations > 0 {
+			if err := updateVendorGPSMeta(v, pcapPath, meta); err != nil {
+				fmt.Fprintf(os.Stderr, "vendor GPS index flush for %q failed: %v\n", v, err)
+			}
 		}
 	}
 }
@@ -268,8 +332,8 @@ func readIndexFile(path string) (map[string]int64, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		cols := strings.SplitN(line, "\t", 2)
-		if len(cols) != 2 {
+		cols := strings.Split(line, "\t")
+		if len(cols) < 2 {
 			continue
 		}
 		size, err := strconv.ParseInt(strings.TrimSpace(cols[1]), 10, 64)
@@ -285,22 +349,53 @@ func readIndexFile(path string) (map[string]int64, error) {
 }
 
 func writeIndexFile(path string, entries map[string]int64) error {
+	// Preserve GPS comment records when a legacy maintenance operation only
+	// changes capture references (for example deleting one PCAPNG file).
+	gpsMeta, err := readIndexGPSMeta(path)
+	if err != nil {
+		return err
+	}
+	return writeIndexFileWithMeta(path, entries, gpsMeta)
+}
+
+func writeIndexFileWithMeta(path string, entries map[string]int64, gpsMeta map[string]VendorGPSMeta) error {
 	names := make([]string, 0, len(entries))
 	for name := range entries {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 
-	// Atomic replacement protects the config if power is lost mid-write.
 	tmp := path + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", tmp, err)
 	}
+	// GPS metadata is location-sensitive; keep vendor indexes private to
+	// the device account instead of inheriting a broad umask-based mode.
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("restrict permissions on %s: %w", tmp, err)
+	}
 	w := bufio.NewWriter(f)
 	fmt.Fprintf(w, "# PCAPNG filename in ./%s/\tsize in bytes at last update\n", PcapDir)
 	for _, name := range names {
 		fmt.Fprintf(w, "%s\t%d\n", name, entries[name])
+	}
+	gpsNames := make([]string, 0, len(gpsMeta))
+	for name := range gpsMeta {
+		if _, exists := entries[name]; exists {
+			gpsNames = append(gpsNames, name)
+		}
+	}
+	sort.Strings(gpsNames)
+	if len(gpsNames) > 0 {
+		fmt.Fprintln(w, "# GPS observation metadata: filename, latitude, longitude, HDOP, satellites, observations, unix_time")
+	}
+	for _, name := range gpsNames {
+		m := gpsMeta[name]
+		fmt.Fprintf(w, "# GPS\t%s\t%.7f\t%.7f\t%.2f\t%d\t%d\t%d\n",
+			name, m.Latitude, m.Longitude, m.HDOP, m.Satellites, m.Observations, m.LastSeen.Unix())
 	}
 	if err := w.Flush(); err != nil {
 		_ = f.Close()
@@ -316,6 +411,66 @@ func writeIndexFile(path string, entries map[string]int64) error {
 		return fmt.Errorf("rename %s -> %s: %w", tmp, path, err)
 	}
 	return nil
+}
+
+func readIndexGPSMeta(path string) (map[string]VendorGPSMeta, error) {
+	out := make(map[string]VendorGPSMeta)
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return out, nil
+		}
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "# GPS\t") {
+			continue
+		}
+		cols := strings.Split(line, "\t")
+		if len(cols) != 8 || filepath.Base(cols[1]) != cols[1] {
+			continue
+		}
+		lat, e1 := strconv.ParseFloat(cols[2], 64)
+		lon, e2 := strconv.ParseFloat(cols[3], 64)
+		hdop, e3 := strconv.ParseFloat(cols[4], 64)
+		sats, e4 := strconv.Atoi(cols[5])
+		count, e5 := strconv.Atoi(cols[6])
+		stamp, e6 := strconv.ParseInt(cols[7], 10, 64)
+		if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || e6 != nil ||
+			lat < -90 || lat > 90 || lon < -180 || lon > 180 || count < 0 {
+			continue
+		}
+		out[cols[1]] = VendorGPSMeta{Latitude: lat, Longitude: lon, HDOP: hdop,
+			Satellites: sats, Observations: count, LastSeen: time.Unix(stamp, 0)}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read GPS metadata from %s: %w", path, err)
+	}
+	return out, nil
+}
+
+func updateVendorGPSMeta(vendor, pcapPath string, meta VendorGPSMeta) error {
+	configPath := vendorConfigPath(vendor)
+	entries, err := readIndexFile(configPath)
+	if err != nil {
+		return err
+	}
+	if _, exists := entries[filepath.Base(pcapPath)]; !exists {
+		if info, statErr := os.Stat(pcapPath); statErr == nil {
+			entries[filepath.Base(pcapPath)] = info.Size()
+		} else {
+			return statErr
+		}
+	}
+	gpsMeta, err := readIndexGPSMeta(configPath)
+	if err != nil {
+		return err
+	}
+	gpsMeta[filepath.Base(pcapPath)] = meta
+	return writeIndexFileWithMeta(configPath, entries, gpsMeta)
 }
 
 // RemoveCaptureFromVendorIndexes removes a deleted PCAPNG filename from every
@@ -346,13 +501,18 @@ func RemoveCaptureFromVendorIndexes(pcapPath string) error {
 			continue
 		}
 		delete(entries, filename)
+		gpsMeta, metaErr := readIndexGPSMeta(configPath)
+		if metaErr != nil {
+			return metaErr
+		}
+		delete(gpsMeta, filename)
 		if len(entries) == 0 {
 			if err := os.Remove(configPath); err != nil && !os.IsNotExist(err) {
 				return err
 			}
 			continue
 		}
-		if err := writeIndexFile(configPath, entries); err != nil {
+		if err := writeIndexFileWithMeta(configPath, entries, gpsMeta); err != nil {
 			return err
 		}
 	}

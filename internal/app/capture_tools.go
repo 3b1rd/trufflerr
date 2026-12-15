@@ -15,10 +15,11 @@ import (
 )
 
 type captureFileEntry struct {
-	Path    string
-	Name    string
-	Size    int64
-	ModTime time.Time
+	Path          string
+	Name          string
+	Size          int64
+	ModTime       time.Time
+	HasGPSSidecar bool
 }
 
 type captureSummary struct {
@@ -58,9 +59,15 @@ func recentCaptureFiles(limit int) []captureFileEntry {
 			if activePath != "" && filepath.Clean(path) == filepath.Clean(activePath) {
 				continue // inspect only finalized files, never a live writer
 			}
+			fileSize := info.Size()
+			hasGPSSidecar := false
+			if gpsInfo, gpsErr := os.Lstat(path + ".gps.jsonl"); gpsErr == nil && gpsInfo.Mode().IsRegular() {
+				fileSize += gpsInfo.Size()
+				hasGPSSidecar = true
+			}
 			files = append(files, captureFileEntry{
 				Path: path, Name: location.prefix + entry.Name(),
-				Size: info.Size(), ModTime: info.ModTime(),
+				Size: fileSize, ModTime: info.ModTime(), HasGPSSidecar: hasGPSSidecar,
 			})
 		}
 	}
@@ -123,7 +130,57 @@ func exportCurrentCapture() (string, error) {
 		_ = os.Remove(dst)
 		return "", closeErr
 	}
+	// Copy the optional GPS track sidecar alongside its PCAPNG session.
+	gpsSrc := src + ".gps.jsonl"
+	if _, statErr := os.Stat(gpsSrc); statErr == nil {
+		gpsDst := dst + ".gps.jsonl"
+		if err := copyRegularFile(gpsSrc, gpsDst); err != nil {
+			_ = os.Remove(dst)
+			_ = os.Remove(gpsDst)
+			return "", fmt.Errorf("copy GPS sidecar: %w", err)
+		}
+	}
 	return dst, nil
+}
+
+func copyRegularFile(source, destination string) error {
+	lstat, err := os.Lstat(source)
+	if err != nil {
+		return err
+	}
+	if !lstat.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", source)
+	}
+	in, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", source)
+	}
+	out, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	if copyErr == nil {
+		copyErr = out.Sync()
+	}
+	closeErr := out.Close()
+	if copyErr != nil {
+		_ = os.Remove(destination)
+		return copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(destination)
+		return closeErr
+	}
+	return nil
 }
 
 func clearCurrentCapture() error {
@@ -142,8 +199,16 @@ func clearCurrentCapture() error {
 	if err := os.Remove(deletedPath); err != nil {
 		return err
 	}
+	if err := os.Remove(deletedPath + ".gps.jsonl"); err != nil && !os.IsNotExist(err) {
+		log.Printf("remove GPS sidecar for %s: %v", deletedPath, err)
+	}
 	if err := storage.RemoveCaptureFromVendorIndexes(deletedPath); err != nil {
 		log.Printf("clean vendor indexes for %s: %v", deletedPath, err)
+	}
+	if globalIndexDB != nil {
+		if err := globalIndexDB.DeleteGPSObservationsForCapture(deletedPath); err != nil {
+			log.Printf("clean GPS observations for %s: %v", deletedPath, err)
+		}
 	}
 	capturePath = ""
 	atomicStorePacketsZero()

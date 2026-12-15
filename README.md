@@ -14,7 +14,7 @@
   <img alt="Target" src="https://img.shields.io/badge/target-ARMv6-success">
   <img alt="Capture" src="https://img.shields.io/badge/capture-Wi--Fi%20%2B%20Ethernet-blue">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Release" src="https://img.shields.io/badge/release-0.0.0.9-orange">
+  <img alt="Release" src="https://img.shields.io/badge/release-0.0.1.0-orange">
 </p>
 
 Trufflerr turns a small Linux device into a self-contained packet-capture appliance. Capture 802.11 traffic through a compatible Wi-Fi adapter in monitor mode, or collect Ethernet frames from a wired interface. Review packets and network activity on the device, and save recordings as standard PCAPNG files.
@@ -24,12 +24,13 @@ Trufflerr turns a small Linux device into a self-contained packet-capture applia
 - **Wi-Fi and Ethernet capture** — monitor-mode Wi-Fi capture with radiotap and channel hopping, alongside wired network capture.
 - **Live packet analyzer** — filter by protocol, inspect packet details, and view HEX/ASCII data.
 - **Network Intelligence** — discover devices and explore DHCPv4/v6, DNS, ARP, IPv6 Neighbor Discovery, and TCP/UDP conversations.
-- **Live and file analysis** — session statistics, a passive Wi-Fi access point survey (SSID, channel, security, signal, stations) and full per-file reports with text/JSON export; works while idle and on any saved capture. See [Capture Analysis](https://github.com/3b1rd/trufflerr/wiki/Capture-Analysis).
+- **Live and file analysis** — session statistics and full per-file reports with text/JSON export; works while idle and on any saved capture. See [Capture Analysis](https://github.com/3b1rd/trufflerr/wiki/Capture-Analysis).
+- **Passive wardriving** — survey nearby Wi-Fi access points and optionally record the receiver's GPS position with observations for local mapping.
 - **File management** — browse PCAPNG captures, open captures directly from per-vendor `.conf` indexes, then save and export captures from the device.
 - **Capture diagnostics** — monitor packet counters, drops, write errors, recording status, and storage health.
 - **Local network history** — retain observed devices and protocol activity locally, with MAC vendor lookup from an embedded OUI database.
-- **Standalone LCD interface** — operate capture, analysis, files, and settings using the display, joystick, and hardware buttons.
-- **WebUI** — toggle the browser server on or off from the LCD; it automatically binds to the default-route IPv4 interface. The browser exposes capture, full-screen live analysis, network intelligence, PCAPNG management, display preferences, diagnostics, and system actions.
+- **Standalone LCD interface** — operate capture, analysis, files, and settings using the display, joystick, and hardware buttons; the home menu also provides a compact GPS status and position page when a receiver is connected.
+- **WebUI** — toggle the browser server on or off from the LCD; it automatically binds to the default-route IPv4 interface. The browser exposes capture, full-screen live analysis, network intelligence, PCAPNG management, display preferences, diagnostics, system actions, and a live GPS receiver panel with Leaflet maps for the device position and geotagged passive observations.
 
 The [Trufflerr Wiki](https://github.com/3b1rd/trufflerr/wiki) contains the full user and technical documentation.
 Start with the [Installation guide](https://github.com/3b1rd/trufflerr/wiki/Installation) to set up Trufflerr on a Raspberry Pi.
@@ -41,6 +42,7 @@ Trufflerr runs on Linux and is designed for compact Raspberry Pi devices, includ
 - **Wi-Fi capture:** requires an adapter and Linux driver that support monitor mode. An Atheros AR9271-based USB adapter was used for project testing; it is a tested reference, not a hardware requirement. Available bands and channels depend on the adapter and driver.
 - **Ethernet capture:** requires a Linux-supported network interface. For Raspberry Pi builds, the **Waveshare ETH/USB HUB HAT** is a recommended expansion, combining an RJ45 Ethernet port with three USB ports. It is optional; other supported Ethernet interfaces work as well. On switched networks, traffic between other hosts generally requires an authorized SPAN/mirror port or network TAP to be visible.
 - **LCD interface:** uses the supported Waveshare 1.3-inch LCD HAT. The LCD setup requires SPI and the Raspberry Pi OS `pwm-gpio` overlay with `CONFIG_PWM_GPIO` support.
+- **USB GPS (optional):** a u-blox 7 / VK-172 compatible NMEA receiver provides live position and status in the LCD and WebUI, with optional GPS tagging for passive wardriving observations; serial-device access is required.
 - **Permissions:** root privileges are required for packet capture, Wi-Fi monitor-mode setup, and LCD GPIO/SPI/PWM access.
 
 Trufflerr starts idle and does not record until capture is explicitly started by the operator. The LCD is optional when using a deployment that does not require the on-device controls.

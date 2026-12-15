@@ -124,7 +124,7 @@ func Run() {
 	settings, err := loadSettings(*configFlag)
 	if err != nil {
 		log.Printf("settings unavailable; using defaults: %v", err)
-		settings = &settingsStore{path: *configFlag, data: AppSettings{SplashEnabled: true, Brightness: lcdBrightnessMax}}
+		settings = &settingsStore{path: *configFlag, data: AppSettings{SplashEnabled: true, Brightness: lcdBrightnessMax, GPSGeotaggingEnabled: true, GPSEnabled: true}}
 	}
 	// Startup screens are rendered before the main controller exists.
 	// Apply persisted appearance settings before opening the LCD.
@@ -282,6 +282,9 @@ func Run() {
 	}()
 
 	ctl := newController(iface, channels, *dwellFlag, filterCfg)
+	ctl.SetGPSGeotaggingEnabled(settings.data.GPSGeotaggingEnabled)
+	setCaptureGPSMonitor(ctl.gps)
+	ctl.SetGPSEnabled(settings.data.GPSEnabled)
 	ctl.SetInterfaceKind(selected.Kind)
 	ctl.SetRotation(settings.data.Rotation)
 	ctl.SetBrightness(settings.data.Brightness)
@@ -560,7 +563,7 @@ func handleFrame(frame []byte) {
 	frameType := (fc >> 2) & 0x3
 	switch frameType {
 	case frameTypeMgmt:
-		parse80211(d, rssi, freq)
+		parse80211(d, rssi, freq, recorded)
 	case frameTypeData:
 		parseDataFrame(d, rssi)
 	}
@@ -665,7 +668,7 @@ const (
 	subtypeProbeResp = 0x05
 )
 
-func parse80211(d []byte, rssi int8, freqMHz int) {
+func parse80211(d []byte, rssi int8, freqMHz int, recorded bool) {
 	if len(d) < 24 {
 		return
 	}
@@ -692,13 +695,19 @@ func parse80211(d []byte, rssi int8, freqMHz int) {
 	var bssidArr [6]byte
 	copy(bssidArr[:], bssid)
 	vendor, haveVendor := storage.LookupVendor(bssidArr)
+	var gpsObservation *storage.GPSObservation
+	// Geotags belong to packets actually written to a capture. The live
+	// inventory can still update while idle or paused without GPS history.
+	if recorded {
+		gpsObservation = captureGPSObservation()
+	}
 	if haveVendor {
-		vendorIndex.NoteVendorSighting(vendor)
+		vendorIndex.NoteVendorSightingGPS(vendor, gpsObservation)
 	} else {
 		vendor = "-"
 	}
 	observeNetwork(bssidArr, ssid, vendor, ch, rssi)
-	globalIndexDB.RecordNetworkSighting(bssidArr, ssid, vendor, ch, rssi, capturePath)
+	globalIndexDB.RecordNetworkSighting(bssidArr, ssid, vendor, ch, rssi, capturePath, gpsObservation)
 
 	if *verboseFlag {
 		fmt.Printf("ch=%-3d BSSID=%02x:%02x:%02x:%02x:%02x:%02x vendor=%-24q SSID=%-20q RSSI=%d subtype=%#x\n",

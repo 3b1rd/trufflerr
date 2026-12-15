@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#071614">
   <title>Trufflerr WebUI</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css" crossorigin="">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css" crossorigin="">
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js" crossorigin=""></script>
   <style>
     :root {
       color-scheme: dark;
@@ -382,6 +387,16 @@
     .state { display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--line)); border-radius: 999px; color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); font-size: 9px; font-weight: 850; letter-spacing: .12em; }
     .state.warn { color: var(--warning); border-color: var(--warning-line); background: var(--warning-bg); }
     .state.danger { color: var(--danger); border-color: var(--danger-line); background: var(--danger-bg); }
+    #gps-map, #gps-observation-map { width: 100%; height: min(62vh, 560px); min-height: 340px; border: 1px solid var(--line); border-radius: 14px; background: #101b20; z-index: 1; }
+    .gps-observation-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+    .gps-observation-filter { width: min(420px, 100%); padding: 10px 12px; border: 1px solid var(--input-line); border-radius: 10px; color: var(--text); background: var(--input-bg); outline: none; }
+    .gps-observation-filter:focus { border-color: var(--accent); }
+    @media (max-width: 640px) { .gps-observation-toolbar { align-items: stretch; flex-direction: column; } .gps-observation-filter { width: 100%; } }
+    .gps-status-copy { min-height: 42px; color: var(--muted); font-size: 12px; line-height: 1.65; }
+    .gps-metric { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 11px; }
+    .gps-metric:last-child { border-bottom: 0; }
+    .gps-metric span:first-child { color: var(--muted); }
+    .gps-metric span:last-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; overflow-wrap: anywhere; }
     .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 18px; }
     .btn { display: inline-flex; justify-content: center; align-items: center; gap: 8px; min-height: 39px; padding: 10px 15px; border: 1px solid color-mix(in srgb, var(--accent) 31%, var(--line)); border-radius: 10px; color: var(--button-text); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); font-size: 11px; font-weight: 800; transition: .15s ease; }
     .btn:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 17%, var(--surface)); }
@@ -471,6 +486,7 @@
       <div class="nav-label">Workspace</div>
       <nav class="nav" aria-label="Main navigation">
         <button class="active" data-page="capture"><span class="nav-icon">◈</span>Capture</button>
+        <button data-page="gps"><span class="nav-icon">⌖</span>GPS</button>
         <button data-page="analyzer"><span class="nav-icon">⌁</span>Analyzer</button>
         <button data-page="network"><span class="nav-icon">⌘</span>Network</button>
         <button data-page="files"><span class="nav-icon">▤</span>Files</button>
@@ -487,7 +503,7 @@
       </div>
 
       <section class="page active" id="page-capture">
-        <div class="page-head"><div><div class="eyebrow">Control center · <span id="version">0.0.0.9</span></div><h1>Capture</h1><p class="lead">Control recording, tune the capture source and manage the live packet filter.</p></div><div><span class="state" id="state">CONNECTING</span></div></div>
+        <div class="page-head"><div><div class="eyebrow">Control center · <span id="version">0.0.1.0</span></div><h1>Capture</h1><p class="lead">Control recording, tune the capture source and manage the live packet filter.</p></div><div><span class="state" id="state">CONNECTING</span></div></div>
         <div class="grid stats">
           <div class="stat"><div class="stat-label">Packets saved</div><div class="stat-value" id="packets">—</div></div>
           <div class="stat"><div class="stat-label">Capture interface</div><div class="stat-value small" id="iface">—</div></div>
@@ -522,6 +538,45 @@
           </div>
           <div class="actions"><button class="btn" id="apply-filters">Apply filters</button></div>
         </div>
+      </section>
+
+      <section class="page" id="page-gps">
+        <div class="page-head"><div><div class="eyebrow">Receiver telemetry</div><h1>GPS</h1><p class="lead">VK-172 / u-blox 7 receiver health, NMEA activity, capture geotags and the position of this Trufflerr device.</p></div><div class="page-head-actions"><span class="state" id="gps-state">CHECKING</span><button class="btn ghost" id="gps-refresh">↻ Refresh</button></div></div>
+        <div class="grid stats">
+          <div class="stat"><div class="stat-label">Satellites</div><div class="stat-value" id="gps-satellites">—</div></div>
+          <div class="stat"><div class="stat-label">Fix quality</div><div class="stat-value small" id="gps-quality">—</div></div>
+          <div class="stat"><div class="stat-label">HDOP</div><div class="stat-value" id="gps-hdop">—</div></div>
+          <div class="stat"><div class="stat-label">Serial baud</div><div class="stat-value" id="gps-baud">9600</div></div>
+        </div>
+        <div class="grid two">
+          <div class="card">
+            <div class="card-head"><div><h2>Dongle health</h2><div class="card-sub" id="gps-device">Looking for a serial GPS receiver…</div></div><span class="chip" id="gps-link">NOT CONNECTED</span></div>
+            <p class="gps-status-copy" id="gps-message">Checking USB serial devices.</p>
+            <div class="gps-metric"><span>Receiver</span><span id="gps-receiver">u-blox 7 / VK-172 compatible</span></div>
+            <div class="gps-metric"><span>Last NMEA sentence</span><span id="gps-last-message">—</span></div>
+            <div class="gps-metric"><span>NMEA sentences</span><span id="gps-nmea-count">0</span></div>
+            <div class="gps-metric"><span>Last valid fix</span><span id="gps-last-fix">—</span></div>
+            <div class="gps-metric"><span>Receiver error</span><span id="gps-error">—</span></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h2>Current device position</h2><div class="card-sub">Coordinates of the GPS receiver attached to this Trufflerr device.</div></div></div>
+            <div class="gps-metric"><span>Latitude</span><span id="gps-latitude">No fix</span></div>
+            <div class="gps-metric"><span>Longitude</span><span id="gps-longitude">No fix</span></div>
+            <div class="gps-metric"><span>Altitude</span><span id="gps-altitude">—</span></div>
+            <div class="gps-metric"><span>Speed</span><span id="gps-speed">—</span></div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><div><h2>Device map</h2><div class="card-sub">The marker represents the GPS dongle attached to this device.</div></div><span class="chip" id="gps-map-state">WAITING FOR FIX</span></div>
+          <div id="gps-map"></div>
+        </div>
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><div><h2>Geotagged network observations</h2><div class="card-sub">Passive beacon/probe-response observations recorded while capture and GPS geotagging are enabled.</div></div></div>
+          <div class="gps-observation-toolbar"><input id="gps-observation-filter" class="gps-observation-filter" type="search" placeholder="Filter SSID, BSSID, vendor, channel…" aria-label="Filter GPS observations"><span class="chip" id="gps-observation-count">NO GPS OBSERVATIONS</span></div>
+          <div id="gps-observation-map"></div>
+          <p class="footer-note">Pins show where the Trufflerr receiver heard a network frame. They are observation positions, not surveyed access-point installation coordinates. The map is available only in the PIN-authenticated local WebUI.</p>
+        </div>
+        <p class="footer-note">Map tiles are provided by OpenStreetMap and require an internet connection. If the receiver is indoors, move the antenna near a window or outdoors; a cold start can take several minutes.</p>
       </section>
 
       <section class="page" id="page-analyzer">
@@ -602,6 +657,8 @@
             <div class="toggle-row"><span><span class="toggle-label">Invert colors</span><div class="card-sub">Use a matching light palette across the LCD and WebUI.</div></span><label class="toggle"><input id="invert" type="checkbox"><span></span></label></div>
             <div class="toggle-row"><span><span class="toggle-label">Startup splash</span><div class="card-sub">Show the startup artwork on boot.</div></span><label class="toggle"><input id="splash" type="checkbox"><span></span></label></div>
             <div class="toggle-row"><span><span class="toggle-label">Live monitor</span><div class="card-sub">Analyze traffic while not recording.</div></span><label class="toggle"><input id="live-monitor" type="checkbox"><span></span></label></div>
+            <div class="toggle-row"><span><span class="toggle-label">GPS functions</span><div class="card-sub">Enable or stop the GPS USB receiver and NMEA monitor. The choice is saved.</div></span><label class="toggle"><input id="gps-enabled" type="checkbox"><span></span></label></div>
+            <div class="toggle-row"><span><span class="toggle-label">GPS geotagging</span><div class="card-sub">Attach receiver coordinates to captures and passive network observations. Stored locally; its preference is kept while GPS is off.</div></span><label class="toggle"><input id="gps-geotagging" type="checkbox"><span></span></label></div>
           </div>
         </div>
         <div class="card" style="margin-top:14px"><div class="card-head"><div><h2>LCD orientation</h2><div class="card-sub">Rotate the physical display and its controls.</div></div></div><div class="field" style="max-width:320px"><label for="rotation">Rotation</label><select id="rotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></div></div>
@@ -679,6 +736,7 @@
       document.querySelectorAll(".page").forEach(page => page.classList.toggle("active", page.id === `page-${name}`));
       document.querySelectorAll(".nav button").forEach(button => button.classList.toggle("active", button.dataset.page === name));
       byId("breadcrumb").textContent = `Workspace / ${name[0].toUpperCase()}${name.slice(1)}`;
+      if (name === "gps") loadGPS();
       if (name === "analyzer") loadAnalyzer();
       if (name === "network") loadNetwork();
       if (name === "files") loadFiles();
@@ -735,6 +793,8 @@
       byId("splash").checked = Boolean(data.splashEnabled);
       byId("live-monitor").checked = Boolean(data.liveMonitor);
       byId("a-live-monitor").checked = Boolean(data.liveMonitor);
+      byId("gps-enabled").checked = Boolean(data.gpsEnabled);
+      byId("gps-geotagging").checked = Boolean(data.gpsGeotaggingEnabled);
       byId("rotation").value = String(data.rotation || 0);
       fillSelect(byId("source-interface"), (data.interfaceOptions || []).map(iface => ({value: iface.Name, label: `${iface.Name} · ${iface.Kind}${iface.Driver ? ` · ${iface.Driver}` : ""}`})), data.sourceInterface);
       fillSelect(byId("channel-preset"), (data.channelOptions || []).map(label => ({value: label, label})), data.channelPreset);
@@ -901,7 +961,7 @@
         byId("vendor-count").textContent = number(vendorsSnapshot.length);
         byId("files-table").innerHTML = table(["Capture", "Size", "Modified", "Actions"], filesSnapshot.map(file => tr([
           `<span class="mono">${esc(file.name)}</span>`, bytes(file.size), esc(new Date(file.modified).toLocaleString()),
-          `<button class="btn small" data-analyze="${esc(file.name)}">Analyze</button> <button class="btn small ghost" data-export-report="${esc(file.name)}">Export report</button> <a class="btn small ghost" download href="/api/files/download?name=${encodeURIComponent(file.name)}">Download PCAPNG</a>`
+          `<button class="btn small" data-analyze="${esc(file.name)}">Analyze</button> <button class="btn small ghost" data-export-report="${esc(file.name)}">Export report</button> <a class="btn small ghost" download href="/api/files/download?name=${encodeURIComponent(file.name)}">Download PCAPNG</a>${file.hasGps ? ` <a class="btn small ghost" download href="/api/files/download-gps?name=${encodeURIComponent(file.name)}">GPS track</a>` : ""}`
         ])), "No finalized captures found");
         byId("files-table").querySelectorAll("button[data-analyze]").forEach(button => button.addEventListener("click", () => analyzeFile(button.dataset.analyze)));
         byId("files-table").querySelectorAll("button[data-export-report]").forEach(button => button.addEventListener("click", () => exportFileReport(button.dataset.exportReport)));
@@ -913,9 +973,10 @@
     function renderVendorCaptures() {
       const vendor = vendorsSnapshot.find(item => item.name === byId("vendor-select").value);
       const captures = vendor?.captures || [];
-      byId("vendor-captures-table").innerHTML = table(["Capture", "Size", "Modified", "Actions"], captures.map(file => tr([
+      byId("vendor-captures-table").innerHTML = table(["Capture", "Size", "Modified", "GPS observation", "Actions"], captures.map(file => tr([
         `<span class="mono">${esc(file.name)}</span>`, bytes(file.size), esc(new Date(file.modified).toLocaleString()),
-        `<button class="btn small" data-vendor-analyze="${esc(file.name)}">Analyze</button> <a class="btn small ghost" download href="/api/files/download?name=${encodeURIComponent(file.name)}">Download PCAPNG</a>`
+        file.latitude === undefined ? "—" : `${Number(file.latitude).toFixed(5)}, ${Number(file.longitude).toFixed(5)} · ${number(file.gpsObservations)} obs`,
+        `<button class="btn small" data-vendor-analyze="${esc(file.name)}">Analyze</button> <a class="btn small ghost" download href="/api/files/download?name=${encodeURIComponent(file.name)}">Download PCAPNG</a>${file.hasGps ? ` <a class="btn small ghost" download href="/api/files/download-gps?name=${encodeURIComponent(file.name)}">GPS track</a>` : ""}`
       ])), "No captures indexed for this vendor");
       byId("vendor-captures-table").querySelectorAll("button[data-vendor-analyze]").forEach(button => button.addEventListener("click", () => analyzeFile(button.dataset.vendorAnalyze)));
     }
@@ -982,6 +1043,146 @@
       const security = table(["Security", "Access points"], (report.ap_security || []).map(row => tr([esc(row.name), number(row.packets)])));
       const channelLoad = table(["Channel", "Access points"], (report.ap_channel_load || []).map(row => tr([number(row.channel), number(row.packets)])));
       byId("file-report-content").innerHTML = `${summary}<div class="grid two" style="margin-top:14px">${protocols}<div class="card"><h3>Capture profile</h3><div class="table-wrap" style="margin-top:12px">${profile}</div></div></div><div class="grid two" style="margin-top:14px"><div class="card"><h3>Top talkers</h3><div class="table-wrap" style="margin-top:12px">${talkers}</div></div><div class="card"><h3>Top conversations</h3><div class="table-wrap" style="margin-top:12px">${conversations}</div></div></div><div class="grid two" style="margin-top:14px"><div class="card"><h3>DNS queries</h3><div class="table-wrap" style="margin-top:12px">${dns}</div></div><div class="card"><h3>Frame types and sizes</h3><div class="table-wrap" style="margin-top:12px">${frames}${sizes}</div></div></div><div class="grid two" style="margin-top:14px"><div class="card"><h3>AP security</h3><div class="table-wrap" style="margin-top:12px">${security}</div></div><div class="card"><h3>AP channel load</h3><div class="table-wrap" style="margin-top:12px">${channelLoad}</div></div></div><div class="card" style="margin-top:14px"><h3>Access points</h3><div class="table-wrap" style="margin-top:12px">${aps}</div></div>${report.warning ? `<p class="footer-note">${esc(report.warning)}</p>` : ""}`;
+    }
+
+    let gpsMap = null;
+    let gpsMarker = null;
+    let gpsMapCentered = false;
+
+    function initializeGPSMap() {
+      if (gpsMap || !window.L) return;
+      gpsMap = L.map("gps-map", {scrollWheelZoom: true}).setView([20, 0], 2);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors"
+      }).addTo(gpsMap);
+    }
+
+    let gpsObservationMap = null;
+    let gpsObservationLayer = null;
+    let gpsObservationLastLoad = 0;
+    let gpsObservationItems = [];
+
+    function initializeGPSObservationMap() {
+      if (gpsObservationMap || !window.L) return;
+      gpsObservationMap = L.map("gps-observation-map", {scrollWheelZoom: true}).setView([20, 0], 2);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors"
+      }).addTo(gpsObservationMap);
+      gpsObservationLayer = L.markerClusterGroup
+        ? L.markerClusterGroup({chunkedLoading: true, removeOutsideVisibleBounds: true, maxClusterRadius: 48})
+        : L.layerGroup();
+      gpsObservationLayer.addTo(gpsObservationMap);
+    }
+
+    function applyGPSObservationFilter() {
+      if (!gpsObservationMap || !gpsObservationLayer) return;
+      const query = String(byId("gps-observation-filter")?.value || "").trim().toLowerCase();
+      const filtered = gpsObservationItems.filter(item => {
+        if (!query) return true;
+        const haystack = [item.ssid, item.bssid, item.vendor, item.channel, item.rssi, item.pcapFile]
+          .map(value => String(value ?? "")).join(" ").toLowerCase();
+        return haystack.includes(query);
+      });
+      gpsObservationLayer.clearLayers();
+      const bounds = [];
+      filtered.forEach(item => {
+        const point = [Number(item.latitude), Number(item.longitude)];
+        const marker = L.circleMarker(point, {radius: 5, weight: 1, fillOpacity: 0.75});
+        const popup = `<strong>${esc(item.ssid || "<hidden>")}</strong><br>BSSID: ${esc(item.bssid || "—")}<br>Vendor: ${esc(item.vendor || "—")}<br>Channel: ${number(item.channel)} · RSSI: ${number(item.rssi)} dBm<br>HDOP: ${Number(item.hdop || 0).toFixed(1)} · Satellites: ${number(item.satellites)}<br>Observed: ${esc(formatGPSDate(item.observedAt))}<br>Capture: ${esc(item.pcapFile || "—")}`;
+        marker.bindPopup(popup).addTo(gpsObservationLayer);
+        bounds.push(point);
+      });
+      byId("gps-observation-count").textContent = filtered.length
+        ? `${number(filtered.length)}${filtered.length === gpsObservationItems.length ? "" : ` / ${number(gpsObservationItems.length)}`} OBSERVATIONS`
+        : "NO MATCHING OBSERVATIONS";
+      if (bounds.length && !gpsObservationMap._trufflerrHasBounds) {
+        gpsObservationMap.fitBounds(bounds, {padding: [24, 24], maxZoom: 15});
+        gpsObservationMap._trufflerrHasBounds = true;
+      }
+      setTimeout(() => gpsObservationMap.invalidateSize(), 50);
+    }
+
+    function renderGPSObservations(items) {
+      initializeGPSObservationMap();
+      if (!gpsObservationMap || !gpsObservationLayer) return;
+      gpsObservationItems = (Array.isArray(items) ? items : []).filter(item =>
+        Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude)) &&
+        Math.abs(Number(item.latitude)) <= 90 && Math.abs(Number(item.longitude)) <= 180
+      );
+      applyGPSObservationFilter();
+    }
+
+    async function loadGPSObservations(force = false) {
+      if (!force && Date.now() - gpsObservationLastLoad < 12000) return;
+      try {
+        const items = await request("/api/gps/observations");
+        gpsObservationLastLoad = Date.now();
+        renderGPSObservations(items);
+      } catch (error) {
+        byId("gps-observation-count").textContent = "UNAVAILABLE";
+      }
+    }
+
+    function formatGPSDate(value) {
+      if (!value) return "—";
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
+    }
+
+    function renderGPS(data) {
+      const state = String(data.state || "UNKNOWN");
+      const weak = state === "WEAK_FIX";
+      const bad = ["ERROR", "NOT_FOUND", "NO_DATA", "STALE", "DISCONNECTED"].includes(state);
+      byId("gps-state").textContent = state.replaceAll("_", " ");
+      byId("gps-state").className = `state ${bad ? "danger" : weak || state === "SEARCHING" || state === "WARMING_UP" ? "warn" : ""}`;
+      byId("gps-link").textContent = !data.enabled ? "GPS OFF" : data.connected ? "SERIAL OPEN" : "NOT CONNECTED";
+      byId("gps-link").className = `chip ${data.connected ? "good" : ""}`;
+      byId("gps-device").textContent = data.device || "No serial device selected";
+      byId("gps-message").textContent = data.message || "No status message.";
+      byId("gps-receiver").textContent = data.receiver || "—";
+      byId("gps-baud").textContent = `${number(data.baud || 9600)}`;
+      byId("gps-satellites").textContent = data.connected ? number(data.satellites) : "—";
+      const fixLabels = {1: "GPS", 2: "DGPS", 4: "RTK fixed", 5: "RTK float", 6: "Estimated"};
+      byId("gps-quality").textContent = data.hasFix ? (data.fixQuality > 0 ? `${fixLabels[data.fixQuality] || "GGA"} · ${data.fixQuality}` : "RMC active") : "No fix";
+      byId("gps-hdop").textContent = data.hdop > 0 ? Number(data.hdop).toFixed(1) : "—";
+      byId("gps-last-message").textContent = formatGPSDate(data.lastMessageAt);
+      byId("gps-last-fix").textContent = formatGPSDate(data.lastFixAt);
+      byId("gps-nmea-count").textContent = number(data.nmeaSentences);
+      byId("gps-error").textContent = data.lastError || "None";
+      byId("gps-latitude").textContent = data.hasFix ? Number(data.latitude).toFixed(6) : "No fix";
+      byId("gps-longitude").textContent = data.hasFix ? Number(data.longitude).toFixed(6) : "No fix";
+      byId("gps-altitude").textContent = data.hasFix ? `${Number(data.altitudeMeters || 0).toFixed(1)} m` : "—";
+      byId("gps-speed").textContent = data.hasFix ? `${Number(data.speedKmh || 0).toFixed(1)} km/h` : "—";
+      byId("gps-map-state").textContent = !data.enabled ? "GPS FUNCTIONS OFF" : data.hasFix ? "DEVICE POSITION" : "WAITING FOR FIX";
+      initializeGPSMap();
+      if (!gpsMap) return;
+      if (!data.hasFix) {
+        if (gpsMarker) { gpsMap.removeLayer(gpsMarker); gpsMarker = null; gpsMapCentered = false; }
+        return;
+      }
+      const position = [Number(data.latitude), Number(data.longitude)];
+      if (!Number.isFinite(position[0]) || !Number.isFinite(position[1])) return;
+      if (!gpsMarker) {
+        gpsMarker = L.marker(position).addTo(gpsMap).bindPopup("Trufflerr GPS receiver");
+      } else {
+        gpsMarker.setLatLng(position);
+      }
+      if (!gpsMapCentered) {
+        gpsMap.setView(position, 15);
+        gpsMapCentered = true;
+      }
+    }
+
+    async function loadGPS() {
+      if (!loginWrap.classList.contains("hidden")) return;
+      try {
+        renderGPS(await request("/api/gps"));
+        await loadGPSObservations();
+      } catch (error) {
+        byId("gps-message").textContent = error.message;
+      }
     }
 
     async function loadDiagnostics() {
@@ -1070,6 +1271,8 @@
     byId("refresh-network").addEventListener("click", loadNetwork);
     byId("refresh-files").addEventListener("click", loadFiles);
     byId("refresh-diagnostics").addEventListener("click", loadDiagnostics);
+    byId("gps-refresh").addEventListener("click", loadGPS);
+    byId("gps-observation-filter").addEventListener("input", applyGPSObservationFilter);
     byId("export-last").addEventListener("click", async () => { if (confirm("Export a copy of the last capture?")) { await action("/api/files/export-last"); await loadFiles(); } });
     byId("delete-last").addEventListener("click", async () => { if (confirm("Permanently delete the last capture? This cannot be undone.")) { await action("/api/files/delete-last"); await loadFiles(); } });
 
@@ -1079,6 +1282,8 @@
     byId("invert").addEventListener("change", event => saveDisplay({invertColors: event.target.checked}));
     byId("splash").addEventListener("change", event => saveDisplay({splashEnabled: event.target.checked}));
     byId("live-monitor").addEventListener("change", event => saveDisplay({liveMonitor: event.target.checked}));
+    byId("gps-enabled").addEventListener("change", event => saveDisplay({gpsEnabled: event.target.checked}));
+    byId("gps-geotagging").addEventListener("change", event => saveDisplay({gpsGeotaggingEnabled: event.target.checked}));
     byId("rotation").addEventListener("change", event => saveDisplay({rotation: Number(event.target.value)}));
 
     byId("restart-device").addEventListener("click", async () => { if (confirm("Restart Trufflerr now?")) await action("/api/system/restart"); });
@@ -1087,6 +1292,7 @@
 
     async function refreshVisiblePage() {
       const current = document.querySelector(".page.active")?.id?.replace("page-", "");
+      if (current === "gps") await loadGPS();
       if (current === "analyzer") await loadAnalyzer();
       if (current === "network") await loadNetwork();
     }

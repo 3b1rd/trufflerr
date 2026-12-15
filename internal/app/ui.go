@@ -707,6 +707,177 @@ func (u *ui) webUIItems() []*menuItem {
 	return items
 }
 
+func gpsMenuSummary(status GPSStatus) string {
+	switch status.State {
+	case "DISABLED":
+		return "GPS OFF"
+	case "FIX":
+		return fmt.Sprintf("FIX %d SAT", status.Satellites)
+	case "WEAK_FIX":
+		return fmt.Sprintf("WEAK %d SAT", status.Satellites)
+	case "SEARCHING":
+		if status.Satellites > 0 {
+			return fmt.Sprintf("SEARCH %d SAT", status.Satellites)
+		}
+		return "SEARCHING"
+	case "INITIALIZING":
+		return "INIT..."
+	case "WARMING_UP":
+		return "WARM UP"
+	case "NO_DATA":
+		return "NO DATA"
+	case "STALE":
+		return "STALE"
+	case "DISCONNECTED":
+		return "OFFLINE"
+	case "ERROR":
+		return "ERROR"
+	default:
+		return "NO DONGLE"
+	}
+}
+
+func gpsFixQualityLabel(quality int) string {
+	switch quality {
+	case 1:
+		return "GPS"
+	case 2:
+		return "DGPS"
+	case 4:
+		return "RTK FIX"
+	case 5:
+		return "RTK FLOAT"
+	case 6:
+		return "DR"
+	default:
+		return "NONE"
+	}
+}
+
+func gpsAgeLabel(at time.Time) string {
+	if at.IsZero() {
+		return "-"
+	}
+	age := time.Since(at)
+	if age < 0 {
+		age = 0
+	}
+	switch {
+	case age < time.Minute:
+		return fmt.Sprintf("%ds", int(age.Round(time.Second).Seconds()))
+	case age < time.Hour:
+		return fmt.Sprintf("%dm", int(age.Round(time.Minute).Minutes()))
+	default:
+		return at.Format("15:04")
+	}
+}
+
+func (u *ui) gpsFolder() *menuItem {
+	item := folder("GPS", iconGPS)
+	item.value = func() string {
+		if !u.ctl.GPSEnabled() {
+			return "OFF"
+		}
+		return gpsMenuSummary(u.ctl.GPSStatus())
+	}
+	item.childrenFn = u.gpsItems
+	return item
+}
+
+func (u *ui) gpsItems() []*menuItem {
+	status := func() GPSStatus { return u.ctl.GPSStatus() }
+	value := func(label string, icon *icon, format func(GPSStatus) string) *menuItem {
+		return &menuItem{icon: staticIcon(icon), label: label, value: func() string { return format(status()) }}
+	}
+	return []*menuItem{
+		{
+			icon: staticIcon(iconPower), label: "GPS functions", adjustable: true,
+			value: func() string {
+				if u.ctl.GPSEnabled() {
+					return "ON"
+				}
+				return "OFF"
+			},
+			do: func(a action) {
+				if a == actLeft || a == actRight || a == actPress {
+					u.ctl.SetGPSEnabled(!u.ctl.GPSEnabled())
+				}
+			},
+			hint: "OK:toggle ON/OFF",
+		},
+		{
+			icon: staticIcon(iconGPS), label: "Geotag captures", adjustable: true,
+			value: func() string {
+				if u.ctl.GPSGeotaggingEnabled() {
+					return "ON"
+				}
+				return "OFF"
+			},
+			do: func(a action) {
+				if a == actLeft || a == actRight || a == actPress {
+					u.ctl.SetGPSGeotaggingEnabled(!u.ctl.GPSGeotaggingEnabled())
+				}
+			},
+			hint: "OK:toggle",
+		},
+		value("Status", iconPulse, func(s GPSStatus) string { return gpsMenuSummary(s) }),
+		value("USB link", iconPlug, func(s GPSStatus) string {
+			if s.Connected {
+				return "CONNECTED"
+			}
+			return "DISCONNECTED"
+		}),
+		value("Satellites", iconAntenna, func(s GPSStatus) string { return fmt.Sprintf("%d", s.Satellites) }),
+		value("HDOP", iconRuler, func(s GPSStatus) string {
+			if s.HDOP <= 0 {
+				return "-"
+			}
+			return fmt.Sprintf("%.1f", s.HDOP)
+		}),
+		value("Lat DD", iconGlobe, func(s GPSStatus) string { return formatGPSDecimal(s.Latitude, s.HasFix) }),
+		value("Lon DD", iconGlobe, func(s GPSStatus) string { return formatGPSDecimal(s.Longitude, s.HasFix) }),
+		folder("Coord formats", iconGrid,
+			value("Lat DDM", iconGlobe, func(s GPSStatus) string { return formatGPSDegreesMinutes(s.Latitude, true, s.HasFix) }),
+			value("Lat DMS", iconGlobe, func(s GPSStatus) string { return formatGPSDegreesMinutesSeconds(s.Latitude, true, s.HasFix) }),
+			value("Lon DDM", iconGlobe, func(s GPSStatus) string { return formatGPSDegreesMinutes(s.Longitude, false, s.HasFix) }),
+			value("Lon DMS", iconGlobe, func(s GPSStatus) string { return formatGPSDegreesMinutesSeconds(s.Longitude, false, s.HasFix) }),
+		),
+		value("Device", iconPlug, func(s GPSStatus) string {
+			if s.Device == "" {
+				return "-"
+			}
+			return filepath.Base(s.Device)
+		}),
+		value("Fix quality", iconCheck, func(s GPSStatus) string { return gpsFixQualityLabel(s.FixQuality) }),
+		value("Altitude m", iconGlobe, func(s GPSStatus) string {
+			if !s.HasFix {
+				return "-"
+			}
+			return fmt.Sprintf("%.1f m", s.AltitudeMeters)
+		}),
+		value("Altitude ft", iconGlobe, func(s GPSStatus) string {
+			if !s.HasFix {
+				return "-"
+			}
+			return fmt.Sprintf("%.0f ft", s.AltitudeMeters*3.280839895)
+		}),
+		value("Speed km/h", iconSignal, func(s GPSStatus) string {
+			if !s.HasFix {
+				return "-"
+			}
+			return fmt.Sprintf("%.1f", s.SpeedKmh)
+		}),
+		value("Speed mph", iconSignal, func(s GPSStatus) string {
+			if !s.HasFix {
+				return "-"
+			}
+			return fmt.Sprintf("%.1f", s.SpeedKmh/1.609344)
+		}),
+		value("NMEA RX", iconPacket, func(s GPSStatus) string { return formatCount(s.NMEASentences) }),
+		value("Last data", iconClock, func(s GPSStatus) string { return gpsAgeLabel(s.LastMessageAt) }),
+	}
+}
+
 func (u *ui) systemItems() []*menuItem {
 	ctl := u.ctl
 	restartItem := u.confirmItem(iconRestart, "Restart", func() { u.requestServiceRestart() })
@@ -724,11 +895,11 @@ func (u *ui) systemItems() []*menuItem {
 //	Capture     start/pause, save, packet counter, Source (interface/channels), Drop filters
 //	Analyzer    live monitor, protocol filter, Live packets (latest + recent), Wi-Fi APs, Session stats
 //	Network     interface filter, Devices, IP Protocols (DHCP/DNS/ARP/IPv6), Connections
+//	GPS         receiver status, fix quality, coordinates (DD/DDM/DMS), altitude and speed
 //	Files       PCAP browser, by-vendor browser, last capture export/delete, disk usage
-//	Diagnostics capture, packet-socket, ring-buffer and storage-guard health (also KEY2)
-//	WebUI      local browser control panel
-//	Display     brightness, color, monochrome, invert, rotation, startup splash
-//	System      restart, exit, power off
+//	Management  WebUI, Diagnostics, Display, System
+//	  Display   brightness, color, monochrome, invert, rotation, startup splash
+//	  System    restart, exit, power off
 func newUI(ctl *Controller) *ui {
 	u := &ui{ctl: ctl, title: "HOME", filterMode: "ALL", networkInterfaceFilter: "ALL", webUI: newWebUIServer()}
 
@@ -764,11 +935,14 @@ func newUI(ctl *Controller) *ui {
 		section("Capture", iconRecord, u.captureStatus, captureItems...),
 		section("Analyzer", iconAnalyzer, func() string { return u.filterMode }, u.analyzerItems()...),
 		section("Network", iconNetwork, blank, u.networkItems()...),
+		u.gpsFolder(),
 		section("Files", iconFolder, blank, u.filesItems()...),
-		u.diagnosticsItem(),
-		u.webUIFolder(),
-		section("Display", iconDisplay, ctl.Theme, u.displayItems()...),
-		section("System", iconGear, blank, u.systemItems()...),
+		section("Management", iconGear, blank,
+			u.webUIFolder(),
+			u.diagnosticsItem(),
+			section("Display", iconDisplay, ctl.Theme, u.displayItems()...),
+			section("System", iconGear, blank, u.systemItems()...),
+		),
 	}
 	return u
 }
@@ -914,6 +1088,11 @@ func (u *ui) storageStats() (int, int64, bool) {
 				continue
 			}
 			size += info.Size()
+			// GPS track sidecars are part of the capture footprint, even though
+			// They are not separate PCAPNG entries in the file browser.
+			if gpsInfo, gpsErr := os.Stat(filepath.Join(dir, entry.Name()+".gps.jsonl")); gpsErr == nil && gpsInfo.Mode().IsRegular() {
+				size += gpsInfo.Size()
+			}
 			if active != "" && filepath.Clean(filepath.Join(dir, entry.Name())) == active {
 				continue
 			}

@@ -71,6 +71,24 @@ CREATE TABLE IF NOT EXISTS rssi_history (
 );
 CREATE INDEX IF NOT EXISTS idx_rssi_history_bssid ON rssi_history(bssid);
 
+CREATE TABLE IF NOT EXISTS network_gps_observations (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    bssid       TEXT NOT NULL,
+    ssid        TEXT NOT NULL DEFAULT '',
+    vendor      TEXT NOT NULL DEFAULT '',
+    channel     INTEGER NOT NULL DEFAULT 0,
+    rssi        INTEGER NOT NULL DEFAULT 0,
+    latitude    REAL NOT NULL,
+    longitude   REAL NOT NULL,
+    hdop        REAL NOT NULL DEFAULT 0,
+    satellites  INTEGER NOT NULL DEFAULT 0,
+    fix_quality INTEGER NOT NULL DEFAULT 0,
+    observed_at INTEGER NOT NULL,
+    pcap_file   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_network_gps_observed_at ON network_gps_observations(observed_at);
+CREATE INDEX IF NOT EXISTS idx_network_gps_bssid ON network_gps_observations(bssid);
+
 CREATE TABLE IF NOT EXISTS handshakes (
 	bssid      TEXT NOT NULL,
 	station    TEXT NOT NULL,
@@ -180,11 +198,35 @@ CREATE INDEX IF NOT EXISTS idx_conversations_last_seen ON conversations(last_see
 // state. A single instance (globalIndexDB) is opened during app startup
 // and used from both parse80211 (beacons) and eapol.go
 // (recordHandshakeMsg).
+// GPSObservation is one passive network sighting paired with the GPS
+// position of the receiving Trufflerr device at observation time. The
+// coordinate is an observation location, not a surveyed AP installation site.
+type GPSObservation struct {
+	BSSID      string    `json:"bssid"`
+	SSID       string    `json:"ssid"`
+	Vendor     string    `json:"vendor"`
+	Channel    int32     `json:"channel"`
+	RSSI       int8      `json:"rssi"`
+	Latitude   float64   `json:"latitude"`
+	Longitude  float64   `json:"longitude"`
+	HDOP       float64   `json:"hdop"`
+	Satellites int       `json:"satellites"`
+	FixQuality int       `json:"fixQuality"`
+	ObservedAt time.Time `json:"observedAt"`
+	PCAPFile   string    `json:"pcapFile"`
+}
+
+func (o GPSObservation) HasValidPosition() bool {
+	return o.ObservedAt.IsZero() == false && o.Latitude >= -90 && o.Latitude <= 90 &&
+		o.Longitude >= -180 && o.Longitude <= 180 && !(o.Latitude == 0 && o.Longitude == 0)
+}
+
 type IndexDB struct {
 	db *sql.DB
 
 	mu               sync.Mutex
 	lastRSSISample   map[[6]byte]time.Time
+	lastGPSample     map[[6]byte]time.Time
 	lastDeviceSample map[[6]byte]time.Time
 	lastNetworkPrune time.Time
 }
@@ -220,7 +262,7 @@ func OpenIndexDB(path string) (*IndexDB, error) {
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
 	return &IndexDB{
-		db: db, lastRSSISample: map[[6]byte]time.Time{},
+		db: db, lastRSSISample: map[[6]byte]time.Time{}, lastGPSample: map[[6]byte]time.Time{},
 		lastDeviceSample: map[[6]byte]time.Time{},
 	}, nil
 }
@@ -237,7 +279,7 @@ func (idx *IndexDB) Close() error {
 // rssi_history row. ssid is whatever parseSSID returned (including
 // the "<hidden>"/"<no-ssid-tag>" placeholders — filtering those out
 // is a query-time concern, not a write-time one).
-func (idx *IndexDB) RecordNetworkSighting(bssid [6]byte, ssid, vendor string, channel int32, rssi int8, pcapFile string) {
+func (idx *IndexDB) RecordNetworkSighting(bssid [6]byte, ssid, vendor string, channel int32, rssi int8, pcapFile string, gps *GPSObservation) {
 	if idx == nil {
 		return
 	}
@@ -261,6 +303,21 @@ func (idx *IndexDB) RecordNetworkSighting(bssid [6]byte, ssid, vendor string, ch
 		return
 	}
 
+	if gps != nil && gps.HasValidPosition() {
+		observedAt := gps.ObservedAt
+		if idx.shouldSampleGPS(bssid, observedAt) {
+			_, geoErr := idx.db.Exec(`
+                INSERT INTO network_gps_observations
+                    (bssid, ssid, vendor, channel, rssi, latitude, longitude, hdop, satellites, fix_quality, observed_at, pcap_file)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `, bssidStr, ssid, vendor, channel, rssi, gps.Latitude, gps.Longitude, gps.HDOP,
+				gps.Satellites, gps.FixQuality, observedAt.Unix(), pcapFile)
+			if geoErr != nil {
+				fmt.Printf("dbindex: insert GPS observation %s: %v\n", bssidStr, geoErr)
+			}
+		}
+	}
+
 	if !idx.shouldSampleRSSI(bssid, now) {
 		return
 	}
@@ -270,6 +327,71 @@ func (idx *IndexDB) RecordNetworkSighting(bssid [6]byte, ssid, vendor string, ch
 	); err != nil {
 		fmt.Printf("dbindex: insert rssi_history %s: %v\n", bssidStr, err)
 	}
+}
+
+// shouldSampleGPS limits location history to one observation per BSSID per
+// ten seconds. This keeps moving-session maps useful without storing a row
+// for every beacon frame.
+func (idx *IndexDB) shouldSampleGPS(bssid [6]byte, at time.Time) bool {
+	if at.IsZero() {
+		at = time.Now()
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	last, seen := idx.lastGPSample[bssid]
+	if seen && at.Sub(last) < 10*time.Second {
+		return false
+	}
+	idx.lastGPSample[bssid] = at
+	return true
+}
+
+// ListNetworkGPSObservations returns recent network sightings with valid
+// receiver coordinates. Coordinates represent where this device heard the
+// frame; they do not prove the physical location of an access point.
+func (idx *IndexDB) ListNetworkGPSObservations(limit int) []GPSObservation {
+	if idx == nil || idx.db == nil {
+		return []GPSObservation{}
+	}
+	if limit <= 0 || limit > 5000 {
+		limit = 2000
+	}
+	rows, err := idx.db.Query(`
+        SELECT bssid, ssid, vendor, channel, rssi, latitude, longitude, hdop,
+               satellites, fix_quality, observed_at, pcap_file
+        FROM network_gps_observations
+        ORDER BY observed_at DESC, id DESC LIMIT ?
+    `, limit)
+	if err != nil {
+		fmt.Printf("dbindex: list GPS observations: %v\n", err)
+		return []GPSObservation{}
+	}
+	defer rows.Close()
+	out := make([]GPSObservation, 0, limit)
+	for rows.Next() {
+		var item GPSObservation
+		var observedUnix int64
+		if err := rows.Scan(&item.BSSID, &item.SSID, &item.Vendor, &item.Channel, &item.RSSI,
+			&item.Latitude, &item.Longitude, &item.HDOP, &item.Satellites, &item.FixQuality,
+			&observedUnix, &item.PCAPFile); err != nil {
+			continue
+		}
+		item.ObservedAt = time.Unix(observedUnix, 0)
+		out = append(out, item)
+	}
+	return out
+}
+
+// DeleteGPSObservationsForCapture removes map observations linked to a deleted
+// capture. It accepts the same path string stored by RecordNetworkSighting.
+func (idx *IndexDB) DeleteGPSObservationsForCapture(pcapFile string) error {
+	if idx == nil || idx.db == nil || pcapFile == "" {
+		return nil
+	}
+	if _, err := idx.db.Exec(`DELETE FROM network_gps_observations WHERE pcap_file = ?`, pcapFile); err != nil {
+		return fmt.Errorf("delete GPS observations for %s: %w", pcapFile, err)
+	}
+	return nil
 }
 
 // shouldSampleRSSI reports whether enough time has passed since the

@@ -106,6 +106,27 @@ func TestWebUIHandlerRequiresPINAndReportsStatus(t *testing.T) {
 	if status.Version != releaseVersion || status.Interface != "wlan0 WIFI" {
 		t.Fatalf("unexpected status: version=%q interface=%q", status.Version, status.Interface)
 	}
+
+	gpsRequest, err := http.NewRequest(http.MethodGet, server.URL+"/api/gps", nil)
+	if err != nil {
+		t.Fatalf("create GPS request: %v", err)
+	}
+	gpsRequest.AddCookie(cookies[0])
+	gpsResponse, err := http.DefaultClient.Do(gpsRequest)
+	if err != nil {
+		t.Fatalf("GET authenticated GPS status: %v", err)
+	}
+	defer gpsResponse.Body.Close()
+	if gpsResponse.StatusCode != http.StatusOK {
+		t.Fatalf("authenticated GPS status code = %d, want %d", gpsResponse.StatusCode, http.StatusOK)
+	}
+	var gpsStatus GPSStatus
+	if err := json.NewDecoder(gpsResponse.Body).Decode(&gpsStatus); err != nil {
+		t.Fatalf("decode GPS status: %v", err)
+	}
+	if gpsStatus.State != "NOT_FOUND" || gpsStatus.Receiver == "" {
+		t.Fatalf("unexpected initial GPS status: %+v", gpsStatus)
+	}
 }
 
 func TestWebUILoginOverlayCanBeHiddenAndStartsWithLCDTheme(t *testing.T) {
@@ -230,18 +251,40 @@ func TestWebUIHandlerRejectsPauseWithoutOpenCapture(t *testing.T) {
 	}
 }
 
-func TestNewUIIncludesWebUIFolder(t *testing.T) {
+func TestNewUIPlacesManagementItemsInManagementFolder(t *testing.T) {
 	ctl := newController("wlan0", []int{1, 6, 11}, 300*time.Millisecond, FilterConfig{})
 	u := newUI(ctl)
+	var management *menuItem
 	for _, item := range u.items {
-		if item.label == "WebUI" {
-			if item.icon == nil || item.childrenFn == nil {
-				t.Fatal("WebUI folder is missing its icon or toggle control")
-			}
-			return
+		if item.label == "Management" {
+			management = item
+			break
 		}
 	}
-	t.Fatalf("WebUI folder not found in root menu: %s", fmt.Sprint(len(u.items)))
+	if management == nil {
+		t.Fatal("Management folder missing from root menu")
+	}
+	children := management.children
+	if management.childrenFn != nil {
+		children = management.childrenFn()
+	}
+	labels := make(map[string]*menuItem, len(children))
+	for _, item := range children {
+		labels[item.label] = item
+	}
+	for _, label := range []string{"WebUI", "Diagnostics", "Display", "System"} {
+		if labels[label] == nil {
+			t.Errorf("Management folder missing %q", label)
+		}
+	}
+	if labels["WebUI"] != nil && (labels["WebUI"].icon == nil || labels["WebUI"].childrenFn == nil) {
+		t.Fatal("WebUI folder is missing its icon or toggle control")
+	}
+	for _, item := range u.items {
+		if item.label == "WebUI" || item.label == "Diagnostics" || item.label == "Display" || item.label == "System" {
+			t.Errorf("%q should no longer be a root menu item", item.label)
+		}
+	}
 }
 
 func TestSelectWebUIInterfacePrefersDefaultRoute(t *testing.T) {
@@ -375,6 +418,29 @@ func TestWebUISettingsEndpointUpdatesLCDTheme(t *testing.T) {
 	}
 	if status.Theme != "Green" || status.Accent != rgb565Hex(palettes["Green"].accent) {
 		t.Fatalf("theme response = %q %q", status.Theme, status.Accent)
+	}
+
+	toggleRequest, err := http.NewRequest(http.MethodPost, server.URL+"/api/settings", strings.NewReader(`{"gpsEnabled":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	toggleRequest.Header.Set("Content-Type", "application/json")
+	toggleRequest.AddCookie(cookies[0])
+	toggleResponse, err := http.DefaultClient.Do(toggleRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer toggleResponse.Body.Close()
+	if toggleResponse.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(toggleResponse.Body)
+		t.Fatalf("GPS toggle status = %d: %s", toggleResponse.StatusCode, body)
+	}
+	var toggled webUICaptureStatus
+	if err := json.NewDecoder(toggleResponse.Body).Decode(&toggled); err != nil {
+		t.Fatal(err)
+	}
+	if toggled.GPSEnabled || ctl.GPSStatus().State != "DISABLED" {
+		t.Fatalf("GPS setting endpoint did not stop the receiver: status=%+v GPS=%+v", toggled, ctl.GPSStatus())
 	}
 }
 

@@ -23,6 +23,8 @@ type AppSettings struct {
 	Rotation                  int          `json:"rotation,omitempty"`
 	SplashEnabled             bool         `json:"splash_enabled"`
 	LiveMonitorDisabled       bool         `json:"live_monitor_disabled,omitempty"`
+	GPSGeotaggingEnabled      bool         `json:"gps_geotagging_enabled"`
+	GPSEnabled                bool         `json:"gps_enabled"`
 	SkipInterfaceSelectorOnce bool         `json:"skip_interface_selector_once,omitempty"`
 }
 
@@ -34,7 +36,7 @@ type settingsStore struct {
 }
 
 func loadSettings(path string) (*settingsStore, error) {
-	s := &settingsStore{path: path, data: AppSettings{SplashEnabled: true, Brightness: lcdBrightnessMax}}
+	s := &settingsStore{path: path, data: AppSettings{SplashEnabled: true, Brightness: lcdBrightnessMax, GPSGeotaggingEnabled: true, GPSEnabled: true}}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {

@@ -66,6 +66,7 @@ func openCaptureFileWithLinkType(path string, linkType uint16) error {
 	captureWriteFailed.Store(false)
 	atomic.StoreUint64(&packetsWritten, 0)
 	vendorIndex.BeginCaptureFile(path)
+	beginCaptureGPSTrackLocked(path)
 	return nil
 }
 
@@ -85,6 +86,8 @@ func closeCaptureFile() (string, uint64, error) {
 	pcapWriter = nil
 	captureFilePackets = 0
 	closeErr := writer.Close()
+	gpsErr := closeCaptureGPSTrackLocked()
+	closeErr = errors.Join(closeErr, gpsErr)
 	vendorIndex.Flush()
 	frameMu.Unlock()
 	flushNetworkIntelligence()
@@ -134,7 +137,8 @@ func writeCapturePacketLocked(frame []byte) error {
 		captureRunning.Store(false)
 		return errCaptureStorageLow
 	}
-	if err := pcapWriter.WritePacket(time.Now(), frame); err != nil {
+	packetTime := time.Now()
+	if err := pcapWriter.WritePacket(packetTime, frame); err != nil {
 		return err
 	}
 	captureFilePackets++
@@ -164,15 +168,21 @@ func rotateCaptureFileLocked() error {
 	if err := oldWriter.Close(); err != nil {
 		_ = newWriter.Close()
 		_ = os.Remove(path)
+		_ = closeCaptureGPSTrackLocked()
 		pcapWriter = nil
 		vendorIndex.Flush()
 		return err
 	}
+	gpsCloseErr := closeCaptureGPSTrackLocked()
 	vendorIndex.Flush()
 	pcapWriter = newWriter
 	capturePath = path
 	captureFilePackets = 0
 	vendorIndex.BeginCaptureFile(path)
+	beginCaptureGPSTrackLocked(path)
+	if gpsCloseErr != nil {
+		fmt.Fprintf(os.Stderr, "GPS sidecar close during rollover: %v\n", gpsCloseErr)
+	}
 	captureRollovers.Add(1)
 	return nil
 }
@@ -185,7 +195,16 @@ func flushCapture() error {
 	if pcapWriter == nil {
 		return nil
 	}
-	return pcapWriter.Flush()
+	if err := pcapWriter.Flush(); err != nil {
+		return err
+	}
+	if captureRunning.Load() {
+		if err := appendCaptureGPSFixLocked(time.Now()); err != nil {
+			// GPS metadata is best-effort; do not interrupt a valid packet capture.
+			fmt.Fprintf(os.Stderr, "GPS sidecar write: %v\n", err)
+		}
+	}
+	return syncCaptureGPSTrackLocked()
 }
 
 // nextCapturePath returns a unique timestamped filename. The empty

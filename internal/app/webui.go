@@ -250,36 +250,38 @@ func generateWebUISessionToken() (string, error) {
 }
 
 type webUICaptureStatus struct {
-	Version          string          `json:"version"`
-	State            string          `json:"state"`
-	Running          bool            `json:"running"`
-	FileOpen         bool            `json:"fileOpen"`
-	Packets          uint64          `json:"packets"`
-	Interface        string          `json:"interface"`
-	InterfaceKind    string          `json:"interfaceKind"`
-	Channel          int             `json:"channel"`
-	ChannelPreset    string          `json:"channelPreset"`
-	DwellMS          int             `json:"dwellMs"`
-	File             string          `json:"file"`
-	Theme            string          `json:"theme"`
-	Accent           string          `json:"accent"`
-	AccentMuted      string          `json:"accentMuted"`
-	Panel            string          `json:"panel"`
-	PanelAlt         string          `json:"panelAlt"`
-	Monochrome       bool            `json:"monochrome"`
-	InvertColors     bool            `json:"invertColors"`
-	Brightness       int             `json:"brightness"`
-	Rotation         int             `json:"rotation"`
-	SplashEnabled    bool            `json:"splashEnabled"`
-	LiveMonitor      bool            `json:"liveMonitor"`
-	FilterAvailable  bool            `json:"filterAvailable"`
-	Filter           FilterConfig    `json:"filter"`
-	InterfaceChanged bool            `json:"interfaceChanged"`
-	SourceInterface  string          `json:"sourceInterface"`
-	StorageLow       bool            `json:"storageLow"`
-	WriteFailed      bool            `json:"writeFailed"`
-	ChannelOptions   []string        `json:"channelOptions"`
-	InterfaceOptions []wifiInterface `json:"interfaceOptions"`
+	Version              string          `json:"version"`
+	State                string          `json:"state"`
+	Running              bool            `json:"running"`
+	FileOpen             bool            `json:"fileOpen"`
+	Packets              uint64          `json:"packets"`
+	Interface            string          `json:"interface"`
+	InterfaceKind        string          `json:"interfaceKind"`
+	Channel              int             `json:"channel"`
+	ChannelPreset        string          `json:"channelPreset"`
+	DwellMS              int             `json:"dwellMs"`
+	File                 string          `json:"file"`
+	Theme                string          `json:"theme"`
+	Accent               string          `json:"accent"`
+	AccentMuted          string          `json:"accentMuted"`
+	Panel                string          `json:"panel"`
+	PanelAlt             string          `json:"panelAlt"`
+	Monochrome           bool            `json:"monochrome"`
+	InvertColors         bool            `json:"invertColors"`
+	Brightness           int             `json:"brightness"`
+	Rotation             int             `json:"rotation"`
+	SplashEnabled        bool            `json:"splashEnabled"`
+	LiveMonitor          bool            `json:"liveMonitor"`
+	GPSGeotaggingEnabled bool            `json:"gpsGeotaggingEnabled"`
+	GPSEnabled           bool            `json:"gpsEnabled"`
+	FilterAvailable      bool            `json:"filterAvailable"`
+	Filter               FilterConfig    `json:"filter"`
+	InterfaceChanged     bool            `json:"interfaceChanged"`
+	SourceInterface      string          `json:"sourceInterface"`
+	StorageLow           bool            `json:"storageLow"`
+	WriteFailed          bool            `json:"writeFailed"`
+	ChannelOptions       []string        `json:"channelOptions"`
+	InterfaceOptions     []wifiInterface `json:"interfaceOptions"`
 }
 
 func rgb565Hex(value uint16) string {
@@ -325,7 +327,9 @@ func currentWebUICaptureStatus(ctl *Controller) webUICaptureStatus {
 		Theme: ctl.Theme(), Accent: accent, AccentMuted: muted, Panel: panel, PanelAlt: panelAlt,
 		Monochrome: ctl.Monochrome(), InvertColors: ctl.InvertColors(), Brightness: ctl.Brightness(),
 		Rotation: ctl.Rotation(), SplashEnabled: ctl.SplashEnabled(), LiveMonitor: ctl.LiveMonitor(),
-		FilterAvailable: ctl.FilterAvailable(), Filter: ctl.Filter(), InterfaceChanged: ctl.InterfaceChanged(),
+		GPSGeotaggingEnabled: ctl.GPSGeotaggingEnabled(),
+		GPSEnabled:           ctl.GPSEnabled(),
+		FilterAvailable:      ctl.FilterAvailable(), Filter: ctl.Filter(), InterfaceChanged: ctl.InterfaceChanged(),
 		SourceInterface: settings.Interface, StorageLow: captureStorageLow.Load(), WriteFailed: captureWriteFailed.Load(),
 		ChannelOptions: ctl.ChannelPresets(), InterfaceOptions: ctl.InterfaceOptions(),
 	}
@@ -357,13 +361,15 @@ type webUIResponse struct {
 }
 
 type webUISettingsRequest struct {
-	Theme         string `json:"theme"`
-	Brightness    *int   `json:"brightness"`
-	Monochrome    *bool  `json:"monochrome"`
-	InvertColors  *bool  `json:"invertColors"`
-	Rotation      *int   `json:"rotation"`
-	SplashEnabled *bool  `json:"splashEnabled"`
-	LiveMonitor   *bool  `json:"liveMonitor"`
+	Theme                string `json:"theme"`
+	Brightness           *int   `json:"brightness"`
+	Monochrome           *bool  `json:"monochrome"`
+	InvertColors         *bool  `json:"invertColors"`
+	Rotation             *int   `json:"rotation"`
+	SplashEnabled        *bool  `json:"splashEnabled"`
+	LiveMonitor          *bool  `json:"liveMonitor"`
+	GPSGeotaggingEnabled *bool  `json:"gpsGeotaggingEnabled"`
+	GPSEnabled           *bool  `json:"gpsEnabled"`
 }
 
 type webUIFilterRequest struct {
@@ -379,9 +385,16 @@ type webUIInterfaceRequest struct {
 }
 
 type webUIFileInfo struct {
-	Name     string    `json:"name"`
-	Size     int64     `json:"size"`
-	Modified time.Time `json:"modified"`
+	Name            string    `json:"name"`
+	Size            int64     `json:"size"`
+	Modified        time.Time `json:"modified"`
+	HasGPS          bool      `json:"hasGps,omitempty"`
+	Latitude        *float64  `json:"latitude,omitempty"`
+	Longitude       *float64  `json:"longitude,omitempty"`
+	HDOP            *float64  `json:"hdop,omitempty"`
+	GPSSatellites   int       `json:"gpsSatellites,omitempty"`
+	GPSObservations int       `json:"gpsObservations,omitempty"`
+	LastGPSFix      time.Time `json:"lastGpsFix,omitempty"`
 }
 
 type webUIVendorInfo struct {
@@ -543,6 +556,24 @@ func newWebUIHandler(ctl *Controller, pin, sessionToken string) http.Handler {
 		return true
 	}
 
+	mux.HandleFunc("/api/gps", func(w http.ResponseWriter, r *http.Request) {
+		if !get(w, r) {
+			return
+		}
+		writeWebUIJSON(w, http.StatusOK, ctl.GPSStatus())
+	})
+
+	mux.HandleFunc("/api/gps/observations", func(w http.ResponseWriter, r *http.Request) {
+		if !get(w, r) {
+			return
+		}
+		if globalIndexDB == nil {
+			writeWebUIJSON(w, http.StatusOK, []storage.GPSObservation{})
+			return
+		}
+		writeWebUIJSON(w, http.StatusOK, globalIndexDB.ListNetworkGPSObservations(2000))
+	})
+
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		if !get(w, r) {
 			return
@@ -639,6 +670,12 @@ func newWebUIHandler(ctl *Controller, pin, sessionToken string) http.Handler {
 		}
 		if request.LiveMonitor != nil {
 			ctl.SetLiveMonitor(*request.LiveMonitor)
+		}
+		if request.GPSGeotaggingEnabled != nil {
+			ctl.SetGPSGeotaggingEnabled(*request.GPSGeotaggingEnabled)
+		}
+		if request.GPSEnabled != nil {
+			ctl.SetGPSEnabled(*request.GPSEnabled)
 		}
 		writeWebUIJSON(w, http.StatusOK, currentWebUICaptureStatus(ctl))
 	})
@@ -784,7 +821,7 @@ func newWebUIHandler(ctl *Controller, pin, sessionToken string) http.Handler {
 		files := recentCaptureFiles(0)
 		out := make([]webUIFileInfo, 0, len(files))
 		for _, file := range files {
-			out = append(out, webUIFileInfo{Name: file.Name, Size: file.Size, Modified: file.ModTime})
+			out = append(out, webUIFileInfo{Name: file.Name, Size: file.Size, Modified: file.ModTime, HasGPS: file.HasGPSSidecar})
 		}
 		writeWebUIJSON(w, http.StatusOK, out)
 	})
@@ -817,7 +854,13 @@ func newWebUIHandler(ctl *Controller, pin, sessionToken string) http.Handler {
 				if !ok {
 					continue
 				}
-				vendor.Captures = append(vendor.Captures, webUIFileInfo{Name: file.Name, Size: file.Size, Modified: file.ModTime})
+				info := webUIFileInfo{Name: file.Name, Size: file.Size, Modified: file.ModTime, HasGPS: file.HasGPSSidecar}
+				if entry.GPSObservations > 0 {
+					lat, lon, hdop := entry.Latitude, entry.Longitude, entry.HDOP
+					info.Latitude, info.Longitude, info.HDOP = &lat, &lon, &hdop
+					info.GPSSatellites, info.GPSObservations, info.LastGPSFix = entry.Satellites, entry.GPSObservations, entry.LastGPSFix
+				}
+				vendor.Captures = append(vendor.Captures, info)
 			}
 			vendors = append(vendors, vendor)
 		}
@@ -836,6 +879,26 @@ func newWebUIHandler(ctl *Controller, pin, sessionToken string) http.Handler {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(file.Path)))
 		http.ServeFile(w, r, file.Path)
+	})
+
+	mux.HandleFunc("/api/files/download-gps", func(w http.ResponseWriter, r *http.Request) {
+		if !get(w, r) {
+			return
+		}
+		file, ok := findWebUIFile(r.URL.Query().Get("name"))
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		trackPath := file.Path + ".gps.jsonl"
+		info, err := os.Lstat(trackPath)
+		if err != nil || !info.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(trackPath)))
+		http.ServeFile(w, r, trackPath)
 	})
 
 	mux.HandleFunc("/api/files/analyze", func(w http.ResponseWriter, r *http.Request) {

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func withWorkingDir(t *testing.T) {
@@ -155,5 +156,46 @@ func TestSanitizeVendorFileName(t *testing.T) {
 		if got := SanitizeVendorFileName(input); got != want {
 			t.Errorf("SanitizeVendorFileName(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+func TestVendorConfigIncludesGPSMetadataWithoutBreakingLegacyEntryFormat(t *testing.T) {
+	withWorkingDir(t)
+	if err := EnsureStorageDirs(); err != nil {
+		t.Fatal(err)
+	}
+	capturePath := filepath.Join(PcapDir, "gps-session.pcapng")
+	if err := os.WriteFile(capturePath, []byte("pcapng"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	index := NewVendorIndex()
+	index.BeginCaptureFile(capturePath)
+	index.NoteVendorSightingGPS("Example Networks", &GPSObservation{
+		Latitude: 48.1173, Longitude: 11.5166667, HDOP: 0.9,
+		Satellites: 8, ObservedAt: time.Unix(1_800_000_000, 0),
+	})
+	index.Flush()
+
+	configPath := filepath.Join(VendorRootDir, "Example_Networks.conf")
+	contents, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read vendor config: %v", err)
+	}
+	text := string(contents)
+	if !strings.Contains(text, "gps-session.pcapng\t6") || !strings.Contains(text, "# GPS\tgps-session.pcapng\t48.1173000\t11.5166667\t0.90\t8\t1\t1800000000") {
+		t.Fatalf("vendor config does not contain capture and GPS metadata: %s", text)
+	}
+	entries, err := ReadVendorConfig("Example_Networks.conf")
+	if err != nil {
+		t.Fatalf("read vendor config entries: %v", err)
+	}
+	if len(entries) != 1 || entries[0].GPSObservations != 1 || entries[0].Latitude != 48.1173 || entries[0].Satellites != 8 {
+		t.Fatalf("vendor GPS metadata not decoded: %#v", entries)
+	}
+	if err := RemoveCaptureFromVendorIndexes(capturePath); err != nil {
+		t.Fatalf("remove capture from vendor index: %v", err)
+	}
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Fatalf("vendor config should be removed after its last capture, stat error=%v", err)
 	}
 }

@@ -383,12 +383,63 @@ func assertLabels(t *testing.T, page string, items []*menuItem, want ...string) 
 	}
 }
 
+func TestGPSMenuHasPersistentMasterToggle(t *testing.T) {
+	u, ctl := testUI(t)
+	openFolder(t, u, "GPS")
+	selectMenuItemByLabel(t, u, "GPS functions")
+	if got := u.items[u.sel].value(); got != "ON" {
+		t.Fatalf("GPS menu toggle starts as %q, want ON", got)
+	}
+	u.items[u.sel].do(actPress)
+	if ctl.GPSEnabled() {
+		t.Fatal("LCD GPS master toggle did not switch GPS functions OFF")
+	}
+	if got := u.items[u.sel].value(); got != "OFF" {
+		t.Fatalf("GPS menu toggle after switch = %q, want OFF", got)
+	}
+	u.items[u.sel].do(actPress)
+	if !ctl.GPSEnabled() {
+		t.Fatal("LCD GPS master toggle did not switch GPS functions back ON")
+	}
+	u.back()
+	ctl.SetGPSEnabled(false)
+	if got := u.items[3].value(); got != "OFF" {
+		t.Fatalf("GPS home-menu state after disabling = %q, want OFF", got)
+	}
+}
+
 func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
 	u, ctl := testUI(t)
-	assertLabels(t, "HOME", u.items, "Capture", "Analyzer", "Network", "Files", "Diagnostics", "Display", "System")
-	if u.items[5].icon() != iconDisplay {
+	assertLabels(t, "HOME", u.items, "Capture", "Analyzer", "Network", "GPS", "Files", "Diagnostics", "WebUI", "Display", "System")
+	if u.items[7].icon() != iconDisplay {
 		t.Fatal("Display must use the dedicated display icon")
 	}
+	if u.items[3].icon() != iconGPS {
+		t.Fatal("GPS must use the dedicated GPS icon")
+	}
+	if got := u.items[3].value(); got != "NO DONGLE" {
+		t.Fatalf("initial GPS summary = %q, want NO DONGLE", got)
+	}
+	ctl.gps.processNMEALine("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47")
+	if got := u.items[3].value(); got != "FIX 8 SAT" {
+		t.Fatalf("GPS summary after fix = %q, want FIX 8 SAT", got)
+	}
+	openFolder(t, u, "GPS")
+	selectMenuItemByLabel(t, u, "Lat DD")
+	if got := u.items[u.sel].value(); got != "+48.117300" {
+		t.Fatalf("LCD latitude DD = %q", got)
+	}
+	selectMenuItemByLabel(t, u, "Lon DD")
+	if got := u.items[u.sel].value(); got != "+11.516667" {
+		t.Fatalf("LCD longitude DD = %q", got)
+	}
+	openFolder(t, u, "Coord formats")
+	selectMenuItemByLabel(t, u, "Lat DMS")
+	if got := u.items[u.sel].value(); got != `48 07'02.3"N` {
+		t.Fatalf("LCD latitude DMS = %q", got)
+	}
+	u.back()
+	u.back()
 	icons := map[*icon]string{}
 	for _, item := range u.items {
 		if other, dup := icons[item.icon()]; dup {
@@ -461,8 +512,12 @@ func TestNoLabelAppearsTwiceOnOnePage(t *testing.T) {
 				t.Errorf("%s contains %q twice", path, item.label)
 			}
 			seen[item.label] = true
-			if len(item.children) > 0 {
-				walk(path+"/"+item.label, item.children)
+			children := item.children
+			if item.childrenFn != nil {
+				children = item.childrenFn()
+			}
+			if len(children) > 0 {
+				walk(path+"/"+item.label, children)
 			}
 		}
 	}

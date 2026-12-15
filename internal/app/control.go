@@ -138,11 +138,15 @@ type Controller struct {
 	rotation           int
 	brightness         int
 	splashEnabled      bool
+	gpsGeotagging      bool
+	gpsEnabled         bool
+	gpsToggleMu        sync.Mutex
 	onChange           func()
 	onRotation         func(int) error
 	onBrightness       func(int) error
 	onInterfaceRestart func() error
 	onServiceRestart   func() error
+	gps                *gpsMonitor
 }
 
 func newController(iface string, channels []int, dwell time.Duration, filter FilterConfig) *Controller {
@@ -160,6 +164,9 @@ func newController(iface string, channels []int, dwell time.Duration, filter Fil
 		theme:         "Teal",
 		rotation:      0,
 		splashEnabled: true,
+		gpsGeotagging: true,
+		gpsEnabled:    true,
+		gps:           newGPSMonitor(),
 	}
 }
 
@@ -194,6 +201,14 @@ func (c *Controller) applyLocked() {
 }
 
 func (c *Controller) Running() bool { return captureRunning.Load() }
+
+// GPSStatus returns the health and current position status of the attached GPS receiver.
+func (c *Controller) GPSStatus() GPSStatus {
+	if c == nil || c.gps == nil {
+		return newGPSMonitor().Snapshot()
+	}
+	return c.gps.Snapshot()
+}
 
 func (c *Controller) SetRunning(on bool) {
 	if on && !captureFileOpen() {
@@ -725,21 +740,86 @@ func (c *Controller) SetOnBrightnessChange(fn func(int) error) {
 	c.mu.Unlock()
 }
 
+// GPSEnabled reports whether the receiver monitor and GPS-dependent features
+// are enabled. Its value is persisted with the other application settings.
+func (c *Controller) GPSEnabled() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gpsEnabled
+}
+
+// SetGPSEnabled starts or stops the serial receiver monitor. Disabling GPS
+// also suspends geotag writes, while preserving the independent geotagging
+// preference so it is restored when GPS is enabled again.
+func (c *Controller) SetGPSEnabled(enabled bool) bool {
+	c.gpsToggleMu.Lock()
+	defer c.gpsToggleMu.Unlock()
+
+	c.mu.Lock()
+	changed := c.gpsEnabled != enabled
+	c.gpsEnabled = enabled
+	geotagging := c.gpsGeotagging
+	monitor := c.gps
+	c.mu.Unlock()
+
+	if enabled {
+		if monitor != nil {
+			monitor.Start()
+		}
+		setCaptureGPSGeotagging(geotagging)
+	} else {
+		setCaptureGPSGeotagging(false)
+		if monitor != nil {
+			monitor.Stop()
+		}
+	}
+	if changed {
+		c.notifyChange()
+	}
+	return changed
+}
+
+// GPSGeotaggingEnabled reports the saved user preference. The effective
+// capture setting is additionally gated by GPSEnabled.
+func (c *Controller) GPSGeotaggingEnabled() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gpsGeotagging
+}
+
+// SetGPSGeotaggingEnabled toggles geotagging without stopping the GPS receiver.
+func (c *Controller) SetGPSGeotaggingEnabled(enabled bool) bool {
+	c.gpsToggleMu.Lock()
+	defer c.gpsToggleMu.Unlock()
+	c.mu.Lock()
+	changed := c.gpsGeotagging != enabled
+	c.gpsGeotagging = enabled
+	effective := c.gpsEnabled && enabled
+	c.mu.Unlock()
+	setCaptureGPSGeotagging(effective)
+	if changed {
+		c.notifyChange()
+	}
+	return changed
+}
+
 func (c *Controller) Settings() AppSettings {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return AppSettings{
-		Interface:     c.selectedIface,
-		InterfaceType: normalizeInterfaceKind(c.selectedKind),
-		Channels:      append([]int(nil), c.presets[c.preset].channels...),
-		DwellMS:       int(c.dwell.Milliseconds()),
-		Filter:        c.filter,
-		Theme:         c.theme,
-		Monochrome:    c.monochrome,
-		InvertColors:  c.invertColors,
-		Rotation:      normalizeRotation(c.rotation),
-		Brightness:    normalizeBrightness(c.brightness),
-		SplashEnabled: c.splashEnabled,
+		Interface:            c.selectedIface,
+		InterfaceType:        normalizeInterfaceKind(c.selectedKind),
+		Channels:             append([]int(nil), c.presets[c.preset].channels...),
+		DwellMS:              int(c.dwell.Milliseconds()),
+		Filter:               c.filter,
+		Theme:                c.theme,
+		Monochrome:           c.monochrome,
+		InvertColors:         c.invertColors,
+		Rotation:             normalizeRotation(c.rotation),
+		Brightness:           normalizeBrightness(c.brightness),
+		SplashEnabled:        c.splashEnabled,
+		GPSGeotaggingEnabled: c.gpsGeotagging,
+		GPSEnabled:           c.gpsEnabled,
 
 		LiveMonitorDisabled: !liveMonitorEnabled(),
 	}

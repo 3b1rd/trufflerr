@@ -37,6 +37,10 @@ func TestExportAndClearCurrentCapture(t *testing.T) {
 	if _, _, err := closeCaptureFile(); err != nil {
 		t.Fatal(err)
 	}
+	trackContent := []byte("{\"version\":1,\"source\":\"receiver_position\"}\n")
+	if err := os.WriteFile(source+".gps.jsonl", trackContent, 0o600); err != nil {
+		t.Fatalf("write GPS sidecar fixture: %v", err)
+	}
 	exported, err := exportCurrentCapture()
 	if err != nil {
 		t.Fatalf("export capture: %v", err)
@@ -44,11 +48,18 @@ func TestExportAndClearCurrentCapture(t *testing.T) {
 	if _, err := os.Stat(exported); err != nil {
 		t.Fatalf("exported copy not found: %v", err)
 	}
+	exportedTrack, err := os.ReadFile(exported + ".gps.jsonl")
+	if err != nil || string(exportedTrack) != string(trackContent) {
+		t.Fatalf("exported GPS sidecar = %q, err=%v", exportedTrack, err)
+	}
 	if err := clearCurrentCapture(); err != nil {
 		t.Fatalf("clear current capture: %v", err)
 	}
 	if _, err := os.Stat(source); !os.IsNotExist(err) {
 		t.Fatalf("source capture should be deleted, stat error = %v", err)
+	}
+	if _, err := os.Stat(source + ".gps.jsonl"); !os.IsNotExist(err) {
+		t.Fatalf("source GPS sidecar should be deleted, stat error = %v", err)
 	}
 	if _, err := os.Stat(exported); err != nil {
 		t.Fatalf("exported copy should remain after clearing source: %v", err)

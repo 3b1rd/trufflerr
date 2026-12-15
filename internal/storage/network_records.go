@@ -470,6 +470,7 @@ func (idx *IndexDB) PruneNetworkHistory() error {
 		`DELETE FROM arp_entries WHERE rowid NOT IN (SELECT rowid FROM arp_entries ORDER BY last_seen DESC LIMIT ?)`,
 		`DELETE FROM ipv6_observations WHERE rowid NOT IN (SELECT rowid FROM ipv6_observations ORDER BY last_seen DESC LIMIT ?)`,
 		`DELETE FROM conversations WHERE rowid NOT IN (SELECT rowid FROM conversations ORDER BY last_seen DESC LIMIT ?)`,
+		`DELETE FROM network_gps_observations WHERE id NOT IN (SELECT id FROM network_gps_observations ORDER BY observed_at DESC, id DESC LIMIT ?)`,
 	}
 	for _, statement := range statements {
 		if _, err := idx.db.Exec(statement, networkHistoryLimit); err != nil {

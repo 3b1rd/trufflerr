@@ -53,6 +53,12 @@ func TestLegacySettingsDefaultSplashEnabled(t *testing.T) {
 	if !store.snapshot().SplashEnabled {
 		t.Fatal("legacy settings without splash_enabled should keep the new splash enabled by default")
 	}
+	if !store.snapshot().GPSGeotaggingEnabled {
+		t.Fatal("legacy settings without gps_geotagging_enabled should default to geotagging enabled")
+	}
+	if !store.snapshot().GPSEnabled {
+		t.Fatal("legacy settings without gps_enabled should default GPS functions to enabled")
+	}
 	if got, want := store.snapshot().Brightness, lcdBrightnessMax; got != want {
 		t.Fatalf("legacy settings brightness = %d, want default %d", got, want)
 	}
@@ -509,5 +515,28 @@ func TestEthernetInterfaceDiscoveryFromSysfs(t *testing.T) {
 		if iface.Kind != interfaceKindEthernet {
 			t.Errorf("interface %s kind = %q, want ethernet", iface.Name, iface.Kind)
 		}
+	}
+}
+
+func TestGPSFeatureEnabledSettingPersistsOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trufflerr.json")
+	store, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := store.snapshot()
+	settings.GPSEnabled = false
+	if err := store.save(settings); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.snapshot().GPSEnabled {
+		t.Fatal("gps_enabled=false was not preserved across reload")
+	}
+	if !reloaded.snapshot().GPSGeotaggingEnabled {
+		t.Fatal("turning GPS functions off must not erase the separate geotagging preference")
 	}
 }

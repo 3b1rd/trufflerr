@@ -61,6 +61,9 @@ func TestSiblingRowsHaveDistinctIcons(t *testing.T) {
 		"Disk used": true, "Free disk": true, // storage
 		"Interface filter": true, "Protocol": true, // filters
 		"Drop RTS": true, "Drop CTS": true,
+		"Lat DD": true, "Lon DD": true, "Lat DDM": true, "Lat DMS": true,
+		"Lon DDM": true, "Lon DMS": true, "Altitude m": true, "Altitude ft": true,
+		"USB link": true, "Device": true, "Speed km/h": true, "Speed mph": true,
 	}
 	var walk func(path string, items []*menuItem)
 	walk = func(path string, items []*menuItem) {
@@ -74,8 +77,14 @@ func TestSiblingRowsHaveDistinctIcons(t *testing.T) {
 				t.Errorf("%s: rows %q and %q share an icon", path, other, it.label)
 			}
 			seen[ic] = it.label
-			if len(it.children) > 0 {
-				walk(path+"/"+it.label, it.children)
+			children := it.children
+			// Exercise the newly dynamic GPS page without eagerly expanding
+			// unrelated file browsers whose rows intentionally reuse file icons.
+			if it.label == "GPS" && it.childrenFn != nil {
+				children = it.childrenFn()
+			}
+			if len(children) > 0 {
+				walk(path+"/"+it.label, children)
 			}
 		}
 	}
