@@ -226,3 +226,35 @@ func TestSecurityCountsAndChannelOccupancy(t *testing.T) {
 		t.Errorf("occupancy: %+v", occ)
 	}
 }
+
+func TestParseRSNCipherSuitesDetectsTKIP(t *testing.T) {
+	body := []byte{
+		1, 0, // version
+		0x00, 0x0f, 0xac, 2, // group cipher: TKIP
+		1, 0, // one pairwise suite
+		0x00, 0x0f, 0xac, 2, // pairwise cipher: TKIP
+	}
+	got := parseRSNCipherSuites(body, [3]byte{0x00, 0x0f, 0xac})
+	if len(got) != 2 || got[0] != "TKIP" || got[1] != "TKIP" {
+		t.Fatalf("TKIP cipher suites = %v", got)
+	}
+	if got := parseRSNCipherSuites(body, [3]byte{0x00, 0x50, 0xf2}); len(got) != 0 {
+		t.Fatalf("RSN OUI should not be parsed as WPA1: %v", got)
+	}
+}
+
+func TestParseBeaconIESReportsTKIPCipher(t *testing.T) {
+	body := []byte{
+		1, 0,
+		0x00, 0x0f, 0xac, 2,
+		1, 0,
+		0x00, 0x0f, 0xac, 2,
+		1, 0,
+		0x00, 0x0f, 0xac, 2,
+		0, 0,
+	}
+	info := parseBeaconIEs(capabilityPrivacy, testIE(48, body...))
+	if info.Cipher != "TKIP" {
+		t.Fatalf("cipher = %q, want TKIP", info.Cipher)
+	}
+}

@@ -255,6 +255,11 @@ type webUICaptureStatus struct {
 	Running              bool            `json:"running"`
 	FileOpen             bool            `json:"fileOpen"`
 	Packets              uint64          `json:"packets"`
+	DeauthFrames         uint64          `json:"deauthFrames"`
+	DisassocFrames       uint64          `json:"disassocFrames"`
+	AuthFailFrames       uint64          `json:"authFailFrames"`
+	ProbeReqBursts       uint64          `json:"probeReqBursts"`
+	DeauthBurstDetected  bool            `json:"deauthBurstDetected"`
 	Interface            string          `json:"interface"`
 	InterfaceKind        string          `json:"interfaceKind"`
 	Channel              int             `json:"channel"`
@@ -318,10 +323,14 @@ func currentWebUITheme(ctl *Controller) (accent, muted, panel, panelAlt string) 
 
 func currentWebUICaptureStatus(ctl *Controller) webUICaptureStatus {
 	settings := ctl.Settings()
+	security := liveWiFiSecurity.snapshot(time.Now())
 	accent, muted, panel, panelAlt := currentWebUITheme(ctl)
 	status := webUICaptureStatus{
 		Version: releaseVersion, Running: ctl.Running(), FileOpen: ctl.CaptureFileOpen(),
-		Packets: ctl.Packets(), Interface: ctl.SelectedInterfaceLabel(),
+		Packets: ctl.Packets(), DeauthFrames: security.DeauthTotal,
+		DisassocFrames: security.DisassocTotal, AuthFailFrames: security.AuthFailTotal,
+		ProbeReqBursts: security.ProbeReqBursts, DeauthBurstDetected: security.DeauthBurstDetected,
+		Interface:     ctl.SelectedInterfaceLabel(),
 		InterfaceKind: ctl.InterfaceKind(), Channel: ctl.Channel(), ChannelPreset: ctl.ChannelLabel(),
 		DwellMS: int(ctl.Dwell().Milliseconds()), File: ctl.CaptureFileName(),
 		Theme: ctl.Theme(), Accent: accent, AccentMuted: muted, Panel: panel, PanelAlt: panelAlt,
@@ -425,6 +434,27 @@ type webUIAnalyzerData struct {
 	Packets         []PacketInfo      `json:"packets"`
 	PacketCounts    map[string]uint64 `json:"packetCounts"`
 	ProtocolFilters []string          `json:"protocolFilters"`
+}
+
+type webUISecurityData struct {
+	DeauthFrames        uint64     `json:"deauthFrames"`
+	DisassocFrames      uint64     `json:"disassocFrames"`
+	AuthFailFrames      uint64     `json:"authFailFrames"`
+	ProbeReqFrames      uint64     `json:"probeReqFrames"`
+	ProbeReqBursts      uint64     `json:"probeReqBursts"`
+	DeauthLastMinute    int        `json:"deauthLastMinute"`
+	DisassocLastMinute  int        `json:"disassocLastMinute"`
+	AuthFailLastMinute  int        `json:"authFailLastMinute"`
+	ProbeReqLastMinute  int        `json:"probeReqLastMinute"`
+	BurstDetected       bool       `json:"burstDetected"`
+	DeauthBurstBSSIDs   []string   `json:"deauthBurstBssids"`
+	SuspiciousAPs       []APRecord `json:"suspiciousAPs"`
+	RogueAPs            []APRecord `json:"rogueAPs"`
+	OpenAPs             []APRecord `json:"openAPs"`
+	WeakCryptoAPs       []APRecord `json:"weakCryptoAPs"`
+	PMFNotAdvertisedAPs []APRecord `json:"pmfNotAdvertisedAPs"`
+	ObservedAPs         int        `json:"observedAps"`
+	RecentEvents        []string   `json:"recentEvents"`
 }
 
 type webUINetworkData struct {
@@ -615,6 +645,27 @@ func newWebUIHandler(ctl *Controller, pin, sessionToken string) http.Handler {
 			APSecurity: securityCounts(accessPoints), APChannelLoad: channelOccupancy(accessPoints),
 			Packets: recentPackets(filter, 32), PacketCounts: counts,
 			ProtocolFilters: append([]string(nil), protocolFilters...),
+		})
+	})
+
+	mux.HandleFunc("/api/security", func(w http.ResponseWriter, r *http.Request) {
+		if !get(w, r) {
+			return
+		}
+		snapshot := liveWiFiSecurity.snapshot(time.Now())
+		aps := liveAPs.Snapshot(APSortName)
+		suspicious, rogue, open, weak, pmfNotAdvertised := classifySecurityAPs(aps)
+		suspicious = includeChangedAPProfiles(suspicious, aps, liveWiFiSecurity.changedAPProfileBSSIDs())
+		writeWebUIJSON(w, http.StatusOK, webUISecurityData{
+			DeauthFrames: snapshot.DeauthTotal, DisassocFrames: snapshot.DisassocTotal,
+			AuthFailFrames: snapshot.AuthFailTotal, ProbeReqFrames: snapshot.ProbeReqTotal,
+			ProbeReqBursts:   snapshot.ProbeReqBursts,
+			DeauthLastMinute: snapshot.DeauthLastMinute, DisassocLastMinute: snapshot.DisassocLastMinute,
+			AuthFailLastMinute: snapshot.AuthFailLastMinute, ProbeReqLastMinute: snapshot.ProbeReqLastMinute,
+			BurstDetected: snapshot.DeauthBurstDetected, DeauthBurstBSSIDs: snapshot.DeauthBurstBSSIDs,
+			SuspiciousAPs: suspicious, RogueAPs: rogue, OpenAPs: open,
+			WeakCryptoAPs: weak, PMFNotAdvertisedAPs: pmfNotAdvertised,
+			ObservedAPs: len(aps), RecentEvents: snapshot.RecentEvents,
 		})
 	})
 
@@ -810,6 +861,7 @@ func newWebUIHandler(ctl *Controller, pin, sessionToken string) http.Handler {
 		}
 		liveSession.reset()
 		liveAPs.Reset()
+		liveWiFiSecurity.reset()
 		resetPacketLedger()
 		writeWebUIJSON(w, http.StatusOK, webUIResponse{OK: true, Message: "Session analysis was reset."})
 	})

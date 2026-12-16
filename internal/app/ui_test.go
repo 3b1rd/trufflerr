@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
@@ -410,9 +411,9 @@ func TestGPSMenuHasPersistentMasterToggle(t *testing.T) {
 
 func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
 	u, ctl := testUI(t)
-	assertLabels(t, "HOME", u.items, "Capture", "Analyzer", "Network", "GPS", "Files", "Diagnostics", "WebUI", "Display", "System")
-	if u.items[7].icon() != iconDisplay {
-		t.Fatal("Display must use the dedicated display icon")
+	assertLabels(t, "HOME", u.items, "Capture", "Analyzer", "Network", "GPS", "Security", "Files", "Management")
+	if u.items[6].icon() != iconGear {
+		t.Fatal("Management must use the dedicated management icon")
 	}
 	if u.items[3].icon() != iconGPS {
 		t.Fatal("GPS must use the dedicated GPS icon")
@@ -1303,5 +1304,119 @@ func TestSessionAndWiFiMenusRenderLiveData(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("access point missing from the Wi-Fi list")
+	}
+}
+
+func TestWiFiSecurityIsInHomeMenuWithCompactStatus(t *testing.T) {
+	liveWiFiSecurity.reset()
+	u, _ := testUI(t)
+	assertLabels(t, "HOME", u.items, "Capture", "Analyzer", "Network", "GPS", "Security", "Files", "Management")
+	for _, item := range u.items {
+		if item.label == "Gopher" {
+			t.Fatal("Gopher mode should be removed from the home menu")
+		}
+	}
+	for _, item := range u.items {
+		if item.label == "Security" && item.value() != "Wi-Fi" {
+			t.Fatalf("Security home status = %q, want Wi-Fi", item.value())
+		}
+	}
+	openFolder(t, u, "Security")
+	assertLabels(t, "Security", u.items, "Interface", "Frame activity", "AP profiles")
+	if u.items[0].value() != "Wi-Fi" {
+		t.Fatalf("Security interface label = %q, want Wi-Fi", u.items[0].value())
+	}
+	for _, item := range u.items[1:] {
+		switch item.label {
+		case "Frame activity":
+			if got := item.value(); got != "OPEN" {
+				t.Errorf("Security folder %q status = %q, want OPEN", item.label, got)
+			}
+		case "AP profiles":
+			if got := item.value(); got != "0" {
+				t.Errorf("AP profile count = %q, want 0", got)
+			}
+		}
+	}
+	openFolder(t, u, "Frame activity")
+	for _, item := range u.items {
+		if item.label == "Burst status" && item.value() != "QUIET" {
+			t.Errorf("idle burst status = %q, want QUIET", item.value())
+		}
+	}
+	u.handle(btnLeft)
+	openFolder(t, u, "AP profiles")
+	if len(u.items) != 1 || u.items[0].label != "NONE" {
+		t.Fatalf("empty AP profiles view = %#v, want NONE placeholder", labelsOf(u.items))
+	}
+	u.handle(btnLeft)
+	for _, item := range u.items {
+		if item.label == "Note" || strings.Contains(strings.ToUpper(item.label), "NO WIFI") {
+			t.Fatalf("Security LCD should not show noisy note/connection banners: %#v", labelsOf(u.items))
+		}
+	}
+}
+
+func TestSecurityInterfaceStatusUnknownIsDash(t *testing.T) {
+	u, _ := testUI(t)
+	u.ctl.mu.Lock()
+	u.ctl.ifaceKind = "unknown-interface-kind"
+	u.ctl.mu.Unlock()
+
+	var security *menuItem
+	for _, item := range u.items {
+		if item.label == "Security" {
+			security = item
+			break
+		}
+	}
+	if security == nil {
+		t.Fatal("Security menu item not found")
+	}
+	if got := security.value(); got != "—" {
+		t.Fatalf("unknown Security status = %q, want —", got)
+	}
+	openFolder(t, u, "Security")
+	if got := u.items[0].value(); got != "—" {
+		t.Fatalf("unknown interface row = %q, want —", got)
+	}
+}
+
+func TestWiFiSecurityCountsOnlyManagementDeauthAndDisassoc(t *testing.T) {
+	var monitor wifiSecurityMonitor
+	now := time.Now()
+	deauth := make([]byte, 24)
+	binary.LittleEndian.PutUint16(deauth[:2], uint16(12<<4))
+	disassoc := make([]byte, 24)
+	binary.LittleEndian.PutUint16(disassoc[:2], uint16(10<<4))
+	data := make([]byte, 24)
+	binary.LittleEndian.PutUint16(data[:2], uint16(frameTypeData<<2))
+
+	for i := 0; i < 21; i++ {
+		monitor.observeFrame(deauth, now.Add(time.Duration(i)*time.Second))
+	}
+	monitor.observeFrame(disassoc, now)
+	monitor.observeFrame(data, now)
+
+	s := monitor.snapshot(now.Add(20 * time.Second))
+	if s.DeauthTotal != 21 || s.DeauthLastMinute != 21 || s.DisassocTotal != 1 || s.DisassocLastMinute != 1 {
+		t.Fatalf("unexpected security counts: %+v", s)
+	}
+	if got := monitor.snapshot(now.Add(2 * time.Minute)); got.DeauthLastMinute != 0 || got.DisassocLastMinute != 0 {
+		t.Fatalf("old events must age out of the rolling window: %+v", got)
+	}
+}
+
+func TestSSIDProfileMismatchesNeedSameNameAndDifferentProfiles(t *testing.T) {
+	aps := []APRecord{
+		{SSID: "Office", BSSID: "00:00:00:00:00:01", Security: "WPA2-PSK", PMF: "capable"},
+		{SSID: "Office", BSSID: "00:00:00:00:00:02", Security: "OPEN"},
+		{SSID: "Guest", BSSID: "00:00:00:00:00:03", Security: "OPEN"},
+		{SSID: "Guest", BSSID: "00:00:00:00:00:04", Security: "OPEN"},
+		{SSID: "<hidden>", BSSID: "00:00:00:00:00:05", Security: "WPA2-PSK"},
+	}
+	got := ssidProfileMismatches(aps)
+	if len(got) != 1 || got[0].SSID != "Office" || len(got[0].APs) != 2 {
+		t.Fatalf("profile mismatches = %+v, want only Office", got)
 	}
 }

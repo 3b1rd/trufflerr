@@ -896,6 +896,7 @@ func (u *ui) systemItems() []*menuItem {
 //	Analyzer    live monitor, protocol filter, Live packets (latest + recent), Wi-Fi APs, Session stats
 //	Network     interface filter, Devices, IP Protocols (DHCP/DNS/ARP/IPv6), Connections
 //	GPS         receiver status, fix quality, coordinates (DD/DDM/DMS), altitude and speed
+//	Wi-Fi Guard passive checks for disconnect bursts and AP profile mismatches
 //	Files       PCAP browser, by-vendor browser, last capture export/delete, disk usage
 //	Management  WebUI, Diagnostics, Display, System
 //	  Display   brightness, color, monochrome, invert, rotation, startup splash
@@ -936,6 +937,7 @@ func newUI(ctl *Controller) *ui {
 		section("Analyzer", iconAnalyzer, func() string { return u.filterMode }, u.analyzerItems()...),
 		section("Network", iconNetwork, blank, u.networkItems()...),
 		u.gpsFolder(),
+		u.wifiSecurityFolder(),
 		section("Files", iconFolder, blank, u.filesItems()...),
 		section("Management", iconGear, blank,
 			u.webUIFolder(),
@@ -1619,7 +1621,7 @@ func startLCD(ctl *Controller, startup *startupLCDSession) error {
 	lcdMessagePtr.Store(&message)
 
 	go func() {
-		tick := time.NewTicker(500 * time.Millisecond)
+		tick := time.NewTicker(200 * time.Millisecond)
 		defer tick.Stop()
 		draw()
 		for {

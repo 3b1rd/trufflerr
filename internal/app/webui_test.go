@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -605,4 +606,31 @@ func mustCookieJar(t *testing.T) http.CookieJar {
 		t.Fatalf("create cookie jar: %v", err)
 	}
 	return jar
+}
+
+func TestWebUIUsesCapsStatusTypography(t *testing.T) {
+	content, err := fs.ReadFile(webUIFiles, "webui/index.html")
+	if err != nil {
+		t.Fatalf("read WebUI index: %v", err)
+	}
+	page := string(content)
+	for _, selector := range []string{".state {", ".chip {", ".stat-label {", ".eyebrow {", "th {"} {
+		start := strings.Index(page, selector)
+		if start < 0 {
+			t.Fatalf("missing %s style", selector)
+		}
+		end := strings.Index(page[start:], "}")
+		if end < 0 {
+			t.Fatalf("unterminated %s style", selector)
+		}
+		block := page[start : start+end]
+		if !strings.Contains(block, "text-transform: uppercase") {
+			t.Errorf("%s should use uppercase labels", selector)
+		}
+	}
+	for _, label := range []string{"NO FILE", "NOT CONNECTED", "WAITING FOR FIX", "RESTART REQUIRED", "GPS OFF", "SERIAL OPEN"} {
+		if !strings.Contains(page, label) {
+			t.Errorf("WebUI is missing caps label %q", label)
+		}
+	}
 }

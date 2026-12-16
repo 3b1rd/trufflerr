@@ -44,6 +44,12 @@ func observeLiveWiFi(frame []byte) {
 	}
 	livePacketLedger.add(info)
 	liveSession.add(info)
+	if len(frame) >= 8 {
+		rtLen := int(binary.LittleEndian.Uint16(frame[2:4]))
+		if rtLen >= 8 && rtLen <= len(frame) {
+			observeWiFiSecurityFrame(frame[rtLen:], info.At)
+		}
+	}
 }
 
 // observeLiveEthernet analyses one Ethernet frame without recording it.

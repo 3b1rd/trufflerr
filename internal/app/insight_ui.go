@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"strconv"
+	"time"
 
 	"trufflerr/internal/storage"
 )
@@ -48,6 +49,7 @@ func (u *ui) sessionFolder() *menuItem {
 			u.confirmItem(iconReset, "Reset session", func() {
 				liveSession.reset()
 				liveAPs.Reset()
+				liveWiFiSecurity.reset()
 				u.setNotice("SESSION RESET")
 			}),
 		}
@@ -215,4 +217,88 @@ func (u *ui) captureFileItem(file captureFileEntry) *menuItem {
 	)
 	f.value = nil
 	return f
+}
+
+// wifiSecurityFolder keeps the LCD view compact: a quiet interface summary,
+// one grouped frame-activity list, and one grouped AP-profile list.
+func (u *ui) wifiSecurityFolder() *menuItem {
+	item := folder("Security", iconShield)
+	item.value = func() string {
+		switch u.ctl.InterfaceKind() {
+		case interfaceKindEthernet:
+			return "Ethernet"
+		case interfaceKindWiFi:
+			return "Wi-Fi"
+		default:
+			return "—"
+		}
+	}
+	item.childrenFn = func() []*menuItem {
+		conflicts := liveSSIDProfileMismatches()
+		interfaceItem := valueItem(iconEye, "Interface", func() string {
+			switch u.ctl.InterfaceKind() {
+			case interfaceKindEthernet:
+				return "Ethernet"
+			case interfaceKindWiFi:
+				return "Wi-Fi"
+			default:
+				return "—"
+			}
+		})
+
+		frames := folder("Frame activity", iconPulse,
+			valueItem(iconShield, "Deauth / 60s", func() string {
+				return strconv.Itoa(liveWiFiSecurity.snapshot(time.Now()).DeauthLastMinute)
+			}),
+			valueItem(iconShield, "Disassoc / 60s", func() string {
+				return strconv.Itoa(liveWiFiSecurity.snapshot(time.Now()).DisassocLastMinute)
+			}),
+			valueItem(iconShield, "Auth fails / 60s", func() string {
+				return strconv.Itoa(liveWiFiSecurity.snapshot(time.Now()).AuthFailLastMinute)
+			}),
+			valueItem(iconPacket, "Probe bursts", func() string {
+				return formatCount(liveWiFiSecurity.snapshot(time.Now()).ProbeReqBursts)
+			}),
+			valueItem(iconPacket, "Deauth total", func() string {
+				return formatCount(liveWiFiSecurity.snapshot(time.Now()).DeauthTotal)
+			}),
+			valueItem(iconPulse, "Burst status", func() string {
+				if liveWiFiSecurity.snapshot(time.Now()).DeauthBurstDetected {
+					return "REVIEW"
+				}
+				return "QUIET"
+			}),
+		)
+
+		profiles := folder("AP profiles", iconShield)
+		profiles.value = func() string { return strconv.Itoa(len(conflicts)) }
+		profiles.childrenFn = func() []*menuItem {
+			if len(conflicts) == 0 {
+				return noNetworkData("NONE")
+			}
+			out := make([]*menuItem, 0, len(conflicts))
+			for _, conflict := range conflicts {
+				c := conflict
+				f := folder(compactLCDValue(c.SSID, 22), iconWarn)
+				f.value = func() string { return strconv.Itoa(len(c.APs)) + " APs" }
+				f.childrenFn = func() []*menuItem {
+					rows := make([]*menuItem, 0, len(c.APs)*4)
+					for _, ap := range c.APs {
+						a := ap
+						rows = append(rows, folder(bssidTail(a.BSSID), iconWifi,
+							valueItem(iconHash, "BSSID", func() string { return a.BSSID }),
+							valueItem(iconShield, "Security", func() string { return a.Security }),
+							valueItem(iconShield, "PMF", func() string { return fallback(a.PMF, "not advertised") }),
+							valueItem(iconSpectrum, "Channel", func() string { return strconv.Itoa(a.Channel) }),
+						))
+					}
+					return rows
+				}
+				out = append(out, f)
+			}
+			return out
+		}
+		return []*menuItem{interfaceItem, frames, profiles}
+	}
+	return item
 }

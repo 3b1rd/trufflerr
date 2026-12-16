@@ -337,7 +337,7 @@
     :root[data-inverted="true"] .login-card { box-shadow: 0 24px 70px #26352f20; }
     * { box-sizing: border-box; }
     .hidden { display: none !important; }
-    body { min-height: 100vh; margin: 0; color: var(--text); background: radial-gradient(ellipse at 75% -8%, color-mix(in srgb, var(--accent) 17%, transparent), transparent 38rem), var(--bg); }
+    body { min-height: 100vh; margin: 0; color: var(--text); background: radial-gradient(ellipse at 75% -8%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 38rem), var(--bg); }
     button, input, select { font: inherit; }
     button, select { cursor: pointer; }
     button:disabled, input:disabled, select:disabled { opacity: .4; cursor: not-allowed; }
@@ -349,13 +349,13 @@
     .brand-sub { margin-top: 4px; color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
     .nav-label { padding: 0 11px 9px; color: var(--nav-label); font-size: 9px; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; }
     .nav { display: grid; gap: 5px; }
-    .nav button { display: flex; align-items: center; gap: 11px; width: 100%; padding: 11px 12px; border: 1px solid transparent; border-radius: 11px; color: var(--nav-muted); background: transparent; text-align: left; font-size: 12px; font-weight: 700; transition: .15s ease; }
+    .nav button { display: flex; align-items: center; gap: 11px; width: 100%; padding: 11px 12px; border: 1px solid transparent; border-radius: 11px; color: var(--nav-muted); background: transparent; text-align: left; font-size: 12px; font-weight: 600; transition: .15s ease; }
     .nav button:hover { color: var(--text); background: color-mix(in srgb, var(--text) 5%, transparent); }
     .nav button.active { border-color: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
     .nav-icon { display: grid; width: 19px; place-items: center; font-size: 15px; }
     .side-bottom { margin-top: auto; padding: 15px 10px 0; border-top: 1px solid var(--line); }
     .device-mini { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 10px; }
-    .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 13px color-mix(in srgb, var(--accent) 70%, transparent); }
+    .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-muted); }
     .content { width: min(1500px, 100%); margin: 0 auto; padding: 25px clamp(18px, 3vw, 42px) 55px; }
     .topbar { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 30px; }
     .top-title { color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
@@ -376,7 +376,7 @@
     .grid.stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 22px 0 16px; }
     .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .card { min-width: 0; padding: 19px; border: 1px solid var(--line); border-radius: var(--radius); background: linear-gradient(145deg, color-mix(in srgb, var(--panel-alt) 93%, transparent), var(--surface)); box-shadow: 0 18px 45px #00000017; }
+    .card { min-width: 0; padding: 19px; border: 1px solid var(--line); border-radius: var(--radius); background: color-mix(in srgb, var(--surface) 94%, var(--panel-alt)); box-shadow: 0 10px 28px #00000012; }
     .card + .card { margin-top: 0; }
     .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 17px; }
     .card-sub { margin-top: 5px; color: var(--muted); font-size: 10px; line-height: 1.5; }
@@ -384,9 +384,9 @@
     .stat-label { color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .15em; text-transform: uppercase; }
     .stat-value { margin-top: 13px; overflow-wrap: anywhere; font-size: clamp(21px, 2.7vw, 31px); font-weight: 800; letter-spacing: -.055em; }
     .stat-value.small { font-size: 14px; letter-spacing: 0; }
-    .state { display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--line)); border-radius: 999px; color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); font-size: 9px; font-weight: 850; letter-spacing: .12em; }
-    .state.warn { color: var(--warning); border-color: var(--warning-line); background: var(--warning-bg); }
-    .state.danger { color: var(--danger); border-color: var(--danger-line); background: var(--danger-bg); }
+    .state { display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--line)); border-radius: 999px; color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); font-size: 9px; font-weight: 850; letter-spacing: .12em; text-transform: uppercase; }
+    .state.warn { color: color-mix(in srgb, var(--warning) 78%, var(--muted)); border-color: color-mix(in srgb, var(--warning-line) 72%, var(--line)); background: color-mix(in srgb, var(--warning-bg) 70%, transparent); }
+    .state.danger { color: color-mix(in srgb, var(--danger) 78%, var(--muted)); border-color: color-mix(in srgb, var(--danger-line) 72%, var(--line)); background: color-mix(in srgb, var(--danger-bg) 70%, transparent); }
     #gps-map, #gps-observation-map { width: 100%; height: min(62vh, 560px); min-height: 340px; border: 1px solid var(--line); border-radius: 14px; background: #101b20; z-index: 1; }
     .gps-observation-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
     .gps-observation-filter { width: min(420px, 100%); padding: 10px 12px; border: 1px solid var(--input-line); border-radius: 10px; color: var(--text); background: var(--input-bg); outline: none; }
@@ -398,7 +398,7 @@
     .gps-metric span:first-child { color: var(--muted); }
     .gps-metric span:last-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-align: right; overflow-wrap: anywhere; }
     .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 18px; }
-    .btn { display: inline-flex; justify-content: center; align-items: center; gap: 8px; min-height: 39px; padding: 10px 15px; border: 1px solid color-mix(in srgb, var(--accent) 31%, var(--line)); border-radius: 10px; color: var(--button-text); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); font-size: 11px; font-weight: 800; transition: .15s ease; }
+    .btn { display: inline-flex; justify-content: center; align-items: center; gap: 8px; min-height: 39px; padding: 10px 15px; border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line)); border-radius: 10px; color: var(--button-text); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); font-size: 11px; font-weight: 650; transition: .15s ease; }
     .btn:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 17%, var(--surface)); }
     .btn.primary { color: var(--primary-button-text); border-color: var(--accent); background: var(--accent); }
     .btn.primary:hover { filter: brightness(1.09); }
@@ -434,9 +434,9 @@
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     .muted { color: var(--muted); }
     .empty { padding: 25px 12px; color: var(--muted); text-align: center; font-size: 11px; }
-    .chip { display: inline-flex; align-items: center; padding: 4px 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 8px; font-weight: 800; letter-spacing: .08em; }
+    .chip { display: inline-flex; align-items: center; padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
     .chip.good { border-color: color-mix(in srgb, var(--accent) 34%, var(--line)); color: var(--accent); }
-    .notice { position: fixed; right: 24px; bottom: 24px; z-index: 20; max-width: min(440px, calc(100vw - 48px)); padding: 12px 15px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 12px; color: var(--text); background: var(--notice-bg); box-shadow: 0 16px 50px #0008; font-size: 11px; opacity: 0; pointer-events: none; transform: translateY(8px); transition: .2s ease; }
+    .notice { position: fixed; right: 24px; bottom: 24px; z-index: 20; max-width: min(440px, calc(100vw - 48px)); padding: 12px 15px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); background: var(--notice-bg); box-shadow: 0 12px 32px #0005; font-size: 11px; opacity: 0; pointer-events: none; transform: translateY(8px); transition: .2s ease; }
     .notice.show { opacity: 1; transform: translateY(0); }
     .login-wrap { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 20px; background: var(--login-overlay); backdrop-filter: blur(14px); }
     .login-card { width: min(390px, 100%); padding: 28px; border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line)); border-radius: 19px; background: var(--login-card); box-shadow: 0 24px 80px #0009; }
@@ -488,6 +488,7 @@
         <button class="active" data-page="capture"><span class="nav-icon">◈</span>Capture</button>
         <button data-page="gps"><span class="nav-icon">⌖</span>GPS</button>
         <button data-page="analyzer"><span class="nav-icon">⌁</span>Analyzer</button>
+        <button data-page="security"><span class="nav-icon">⚑</span>Security</button>
         <button data-page="network"><span class="nav-icon">⌘</span>Network</button>
         <button data-page="files"><span class="nav-icon">▤</span>Files</button>
         <button data-page="display"><span class="nav-icon">◐</span>Display</button>
@@ -503,7 +504,7 @@
       </div>
 
       <section class="page active" id="page-capture">
-        <div class="page-head"><div><div class="eyebrow">Control center · <span id="version">0.0.1.0</span></div><h1>Capture</h1><p class="lead">Control recording, tune the capture source and manage the live packet filter.</p></div><div><span class="state" id="state">CONNECTING</span></div></div>
+        <div class="page-head"><div><div class="eyebrow">Control center · <span id="version">0.0.1.1</span></div><h1>Capture</h1><p class="lead">Control recording, tune the capture source and manage the live packet filter.</p></div><div><span class="state" id="state">CONNECTING</span></div></div>
         <div class="grid stats">
           <div class="stat"><div class="stat-label">Packets saved</div><div class="stat-value" id="packets">—</div></div>
           <div class="stat"><div class="stat-label">Capture interface</div><div class="stat-value small" id="iface">—</div></div>
@@ -581,7 +582,7 @@
 
       <section class="page" id="page-analyzer">
         <div class="fullscreen-panel" id="analyzer-panel">
-          <div class="page-head"><div><div class="eyebrow">Live telemetry</div><h1>Analyzer</h1><p class="lead">A live, full-width view of the session: protocols, traffic rate, endpoints, Wi-Fi survey and recent decoded packets.</p><div class="toggle-row" style="max-width:180px;padding:8px 0 0;border:0"><span class="toggle-label">Live monitor</span><label class="toggle"><input id="a-live-monitor" type="checkbox"><span></span></label></div></div><div class="page-head-actions"><select id="packet-filter" aria-label="Packet protocol filter" style="width:auto"><option>ALL</option></select><select id="ap-sort" aria-label="Access point sort" style="width:auto"><option value="signal">Signal</option><option value="name">Name</option><option value="clients">Clients</option></select><button class="btn ghost" id="fullscreen">⛶ Fullscreen</button><button class="btn ghost" id="reset-session">Reset session</button></div></div>
+          <div class="page-head"><div><div class="eyebrow">Live telemetry</div><h1>Analyzer</h1><p class="lead">A live, full-width view of the session: protocols, traffic rate, endpoints, Wi-Fi survey and recent decoded packets.</p><div class="toggle-row" style="max-width:180px;padding:8px 0 0;border:0"><span class="toggle-label">Live monitor</span><label class="toggle"><input id="a-live-monitor" type="checkbox"><span></span></label></div></div><div class="page-head-actions"><select id="packet-filter" aria-label="Packet protocol filter" style="width:auto"><option value="ALL">ALL</option></select><select id="ap-sort" aria-label="Access point sort" style="width:auto"><option value="signal">Signal</option><option value="name">Name</option><option value="clients">Clients</option></select><button class="btn ghost" id="fullscreen">⛶ Fullscreen</button><button class="btn ghost" id="reset-session">Reset session</button></div></div>
           <div class="grid stats">
             <div class="stat"><div class="stat-label">Session packets</div><div class="stat-value" id="a-packets">0</div></div>
             <div class="stat"><div class="stat-label">Session data</div><div class="stat-value" id="a-bytes">0 B</div></div>
@@ -611,6 +612,46 @@
           <div class="card" style="margin-top:14px"><div class="card-head"><div><h2>Wi-Fi access points</h2><div class="card-sub">SSID, BSSID, vendor, channel, security, signal and associated stations.</div></div><span class="chip" id="ap-count">0 ACCESS POINTS</span></div><div class="table-wrap" id="aps-table"></div></div>
           <div class="card" style="margin-top:14px"><div class="card-head"><div><h2>Recent decoded packets</h2><div class="card-sub">Select a protocol filter above. The raw PCAPNG remains the authoritative capture.</div></div><span class="chip" id="packet-count">0 SHOWN</span></div><div class="table-wrap" id="packets-table"></div></div>
         </div>
+      </section>
+
+      <section class="page" id="page-security">
+        <div class="page-head">
+          <div><div class="eyebrow">Radio observations</div><h1>Security</h1><p class="lead">Management-frame activity, access-point profile differences and encryption posture observed by this device.</p></div>
+          <button class="btn ghost" id="refresh-security">↻ Refresh</button>
+        </div>
+        <div class="grid stats">
+          <div class="stat"><div class="stat-label">Deauth · last minute</div><div class="stat-value" id="sec-deauth">0</div><div class="card-sub" id="sec-deauth-total">0 total</div></div>
+          <div class="stat"><div class="stat-label">Disassoc · last minute</div><div class="stat-value" id="sec-disassoc">0</div><div class="card-sub" id="sec-disassoc-total">0 total</div></div>
+          <div class="stat"><div class="stat-label">Auth failures · last minute</div><div class="stat-value" id="sec-auth-fail">0</div><div class="card-sub" id="sec-auth-fail-total">0 total</div></div>
+          <div class="stat"><div class="stat-label">Probe bursts</div><div class="stat-value" id="sec-probe-bursts">0</div><div class="card-sub" id="sec-probe-total">0 probe requests observed</div></div>
+        </div>
+        <div class="grid two">
+          <div class="card">
+            <div class="card-head"><div><h2>Disconnect activity</h2><div class="card-sub">Frames in the rolling 60-second window.</div></div><span class="chip" id="sec-burst-state">No current burst</span></div>
+            <div class="table-wrap" id="sec-burst-table"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h2>Recent events</h2><div class="card-sub">Authentication failures and frame-rate anomalies from the current session.</div></div></div>
+            <div id="sec-events" class="empty">No recent events</div>
+          </div>
+        </div>
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><div><h2>Access-point profile review</h2><div class="card-sub">Same SSID observed with different security or PMF profiles. Review mesh and multi-vendor deployments before drawing conclusions.</div></div><span class="chip" id="sec-suspicious-count">0 APs</span></div>
+          <div class="table-wrap" id="sec-suspicious-table"></div>
+        </div>
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><div><h2>Vendor-diverse SSID groups</h2><div class="card-sub">Duplicate SSIDs announced by multiple BSSIDs with different identified vendors. This is a review lead, not proof of a rogue AP.</div></div><span class="chip" id="sec-rogue-count">0 APs</span></div>
+          <div class="table-wrap" id="sec-rogue-table"></div>
+        </div>
+        <div class="grid two" style="margin-top:14px">
+          <div class="card"><div class="card-head"><div><h2>Open networks</h2><div class="card-sub">Access points advertising no link-layer encryption.</div></div><span class="chip" id="sec-open-count">0</span></div><div class="table-wrap" id="sec-open-table"></div></div>
+          <div class="card"><div class="card-head"><div><h2>Weak encryption</h2><div class="card-sub">Access points advertising WEP or TKIP.</div></div><span class="chip" id="sec-weak-count">0</span></div><div class="table-wrap" id="sec-weak-table"></div></div>
+        </div>
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><div><h2>PMF not advertised</h2><div class="card-sub">Protected Management Frames capability was not indicated in the observed security profile.</div></div><span class="chip" id="sec-pmf-count">0</span></div>
+          <div class="table-wrap" id="sec-pmf-table"></div>
+        </div>
+        <p class="footer-note">All counters and events are held in memory and reset with the live session. Similar observations can have legitimate causes; verify the AP identity and configuration before treating a result as an incident.</p>
       </section>
 
       <section class="page" id="page-network">
@@ -711,6 +752,10 @@
       return `${amount.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
     };
     const empty = text => `<div class="empty">${esc(text)}</div>`;
+    function displayStatus(value) {
+      const raw = String(value ?? "").trim();
+      return raw ? raw.replaceAll("_", " ").toUpperCase() : "UNKNOWN";
+    }
 
     async function request(path, method = "GET", body) {
       const response = await fetch(path, {
@@ -738,6 +783,7 @@
       byId("breadcrumb").textContent = `Workspace / ${name[0].toUpperCase()}${name.slice(1)}`;
       if (name === "gps") loadGPS();
       if (name === "analyzer") loadAnalyzer();
+      if (name === "security") loadSecurity();
       if (name === "network") loadNetwork();
       if (name === "files") loadFiles();
       if (name === "system") loadDiagnostics();
@@ -763,7 +809,7 @@
       statusSnapshot = data;
       applyTheme(data);
       byId("version").textContent = data.version;
-      byId("state").textContent = data.state;
+      byId("state").textContent = displayStatus(data.state);
       byId("state").className = `state ${["ERROR"].includes(data.state) ? "danger" : ["LOW DISK"].includes(data.state) ? "warn" : ""}`;
       byId("packets").textContent = number(data.packets);
       byId("iface").textContent = data.interface || "—";
@@ -908,6 +954,42 @@
         }));
         fillSelect(byId("packet-filter"), (data.protocolFilters || ["ALL"]).map(label => ({value: label, label})), filter);
       } catch (error) { if (String(error.message).includes("Authentication required")) showLogin(); else toast(error.message); }
+    }
+
+    async function loadSecurity() {
+      if (!loginWrap.classList.contains("hidden")) return;
+      try {
+        const data = await request("/api/security");
+        byId("sec-deauth").textContent = number(data.deauthLastMinute);
+        byId("sec-deauth-total").textContent = `${number(data.deauthFrames)} total`;
+        byId("sec-disassoc").textContent = number(data.disassocLastMinute);
+        byId("sec-disassoc-total").textContent = `${number(data.disassocFrames)} total`;
+        byId("sec-auth-fail").textContent = number(data.authFailLastMinute);
+        byId("sec-auth-fail-total").textContent = `${number(data.authFailFrames)} total`;
+        byId("sec-probe-bursts").textContent = number(data.probeReqBursts);
+        byId("sec-probe-total").textContent = `${number(data.probeReqLastMinute)} last minute · ${number(data.probeReqFrames)} total`;
+        byId("sec-burst-state").textContent = data.burstDetected ? "BURST OBSERVED" : "NO CURRENT BURST";
+        byId("sec-burst-table").innerHTML = table(["BSSID", "Frames / 10 s"], (data.deauthBurstBssids || []).map(bssid => tr([`<span class="mono">${esc(bssid)}</span>`, `>${number(20)}`])), "No deauthentication burst observed");
+        byId("sec-events").innerHTML = data.recentEvents?.length
+          ? data.recentEvents.slice().reverse().map(event => `<div class="toggle-row"><span class="mono">${esc(event)}</span></div>`).join("")
+          : empty("No recent events");
+        const apRows = rows => (rows || []).map(ap => tr([
+          esc(ap.ssid || (ap.hidden ? "<hidden>" : "")), `<span class="mono">${esc(ap.bssid)}</span>`, esc(ap.vendor), esc(ap.channel), esc(ap.security), esc(ap.cipher || "—"), esc(ap.pmf || "—"), `${esc(ap.rssi_dbm)} dBm`
+        ]));
+        const apHeaders = ["SSID", "BSSID", "Vendor", "Channel", "Security", "Cipher", "PMF", "RSSI"];
+        byId("sec-suspicious-count").textContent = `${number(data.suspiciousAps?.length || 0)} APs`;
+        byId("sec-suspicious-table").innerHTML = table(apHeaders, apRows(data.suspiciousAps), "No profile differences observed");
+        byId("sec-rogue-count").textContent = `${number(data.rogueAps?.length || 0)} APs`;
+        byId("sec-rogue-table").innerHTML = table(apHeaders, apRows(data.rogueAps), "No vendor-diverse duplicate SSIDs observed");
+        byId("sec-open-count").textContent = number(data.openAps?.length || 0);
+        byId("sec-open-table").innerHTML = table(apHeaders, apRows(data.openAps), "No open networks observed");
+        byId("sec-weak-count").textContent = number(data.weakCryptoAps?.length || 0);
+        byId("sec-weak-table").innerHTML = table(apHeaders, apRows(data.weakCryptoAps), "No WEP/TKIP networks observed");
+        byId("sec-pmf-count").textContent = number(data.pmfNotAdvertisedAps?.length || 0);
+        byId("sec-pmf-table").innerHTML = table(apHeaders, apRows(data.pmfNotAdvertisedAps), "No missing PMF capability indications observed");
+      } catch (error) {
+        if (String(error.message).includes("Authentication required")) showLogin(); else toast(error.message);
+      }
     }
 
     async function loadNetwork() {
@@ -1134,9 +1216,10 @@
     function renderGPS(data) {
       const state = String(data.state || "UNKNOWN");
       const weak = state === "WEAK_FIX";
-      const bad = ["ERROR", "NOT_FOUND", "NO_DATA", "STALE", "DISCONNECTED"].includes(state);
-      byId("gps-state").textContent = state.replaceAll("_", " ");
-      byId("gps-state").className = `state ${bad ? "danger" : weak || state === "SEARCHING" || state === "WARMING_UP" ? "warn" : ""}`;
+      const bad = state === "ERROR";
+      const attention = ["NOT_FOUND", "NO_DATA", "STALE", "DISCONNECTED"].includes(state);
+      byId("gps-state").textContent = displayStatus(state);
+      byId("gps-state").className = `state ${bad ? "danger" : weak || attention || state === "SEARCHING" || state === "WARMING_UP" ? "warn" : ""}`;
       byId("gps-link").textContent = !data.enabled ? "GPS OFF" : data.connected ? "SERIAL OPEN" : "NOT CONNECTED";
       byId("gps-link").className = `chip ${data.connected ? "good" : ""}`;
       byId("gps-device").textContent = data.device || "No serial device selected";
@@ -1269,6 +1352,7 @@
     });
     document.addEventListener("fullscreenchange", () => { byId("fullscreen").textContent = document.fullscreenElement ? "⛶ Exit fullscreen" : "⛶ Fullscreen"; });
     byId("refresh-network").addEventListener("click", loadNetwork);
+    byId("refresh-security").addEventListener("click", loadSecurity);
     byId("refresh-files").addEventListener("click", loadFiles);
     byId("refresh-diagnostics").addEventListener("click", loadDiagnostics);
     byId("gps-refresh").addEventListener("click", loadGPS);
@@ -1294,6 +1378,7 @@
       const current = document.querySelector(".page.active")?.id?.replace("page-", "");
       if (current === "gps") await loadGPS();
       if (current === "analyzer") await loadAnalyzer();
+      if (current === "security") await loadSecurity();
       if (current === "network") await loadNetwork();
     }
 

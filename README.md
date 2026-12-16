@@ -14,7 +14,7 @@
   <img alt="Target" src="https://img.shields.io/badge/target-ARMv6-success">
   <img alt="Capture" src="https://img.shields.io/badge/capture-Wi--Fi%20%2B%20Ethernet-blue">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Release" src="https://img.shields.io/badge/release-0.0.1.0-orange">
+  <img alt="Release" src="https://img.shields.io/badge/release-0.0.1.1-orange">
 </p>
 
 Trufflerr turns a small Linux device into a self-contained packet-capture appliance. Capture 802.11 traffic through a compatible Wi-Fi adapter in monitor mode, or collect Ethernet frames from a wired interface. Review packets and network activity on the device, and save recordings as standard PCAPNG files.
@@ -26,11 +26,12 @@ Trufflerr turns a small Linux device into a self-contained packet-capture applia
 - **Network Intelligence** — discover devices and explore DHCPv4/v6, DNS, ARP, IPv6 Neighbor Discovery, and TCP/UDP conversations.
 - **Live and file analysis** — session statistics and full per-file reports with text/JSON export; works while idle and on any saved capture. See [Capture Analysis](https://github.com/3b1rd/trufflerr/wiki/Capture-Analysis).
 - **Passive wardriving** — survey nearby Wi-Fi access points and optionally record the receiver's GPS position with observations for local mapping.
+- **Security** — passively count deauthentication, disassociation, failed-authentication and probe-request management frames; detect per-BSSID deauthentication bursts and per-station probe bursts; review same-SSID security/PMF profile differences, per-BSSID security-profile changes, vendor-diverse duplicate SSIDs, open networks, WEP/TKIP ciphers and protected APs that do not advertise PMF. Findings are review leads rather than proof of an attack. Counters and events are bounded, held in memory and reset with the live session.
 - **File management** — browse PCAPNG captures, open captures directly from per-vendor `.conf` indexes, then save and export captures from the device.
 - **Capture diagnostics** — monitor packet counters, drops, write errors, recording status, and storage health.
 - **Local network history** — retain observed devices and protocol activity locally, with MAC vendor lookup from an embedded OUI database.
-- **Standalone LCD interface** — operate capture, analysis, files, and settings using the display, joystick, and hardware buttons; the home menu also provides a compact GPS status and position page when a receiver is connected.
-- **WebUI** — toggle the browser server on or off from the LCD; it automatically binds to the default-route IPv4 interface. The browser exposes capture, full-screen live analysis, network intelligence, PCAPNG management, display preferences, diagnostics, system actions, and a live GPS receiver panel with Leaflet maps for the device position and geotagged passive observations.
+- **Standalone LCD interface** — operate capture, analysis, files, and settings using the display, joystick, and hardware buttons; the home menu also provides a compact GPS status and position page when a receiver is connected, plus a passive Security page for disconnect-frame activity and access-point security-profile consistency checks.
+- **WebUI** — toggle the browser server on or off from the LCD; it automatically binds to the default-route IPv4 interface. The browser exposes capture, full-screen live analysis, a grouped Security dashboard, network intelligence, PCAPNG management, display preferences, diagnostics, system actions, and a live GPS receiver panel with Leaflet maps for the device position and geotagged passive observations. The authenticated `/api/security` endpoint provides the rolling frame counters, burst state, recent events and access-point review groups.
 
 The [Trufflerr Wiki](https://github.com/3b1rd/trufflerr/wiki) contains the full user and technical documentation.
 Start with the [Installation guide](https://github.com/3b1rd/trufflerr/wiki/Installation) to set up Trufflerr on a Raspberry Pi.

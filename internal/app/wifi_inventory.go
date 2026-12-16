@@ -45,6 +45,7 @@ type beaconInfo struct {
 	Hidden   bool
 	Channel  int // 0 when the frame carries no channel element
 	Security string
+	Cipher   string // advertised pairwise/group cipher suites, e.g. CCMP or TKIP
 	PMF      string // "", "capable" or "required"
 }
 
@@ -54,6 +55,7 @@ type beaconInfo struct {
 func parseBeaconIEs(capability uint16, ies []byte) beaconInfo {
 	info := beaconInfo{SSID: "<no-ssid-tag>"}
 	var rsn []byte
+	var ciphers []string
 	haveWPA1 := false
 	for len(ies) >= 2 {
 		id, n := ies[0], int(ies[1])
@@ -75,15 +77,72 @@ func parseBeaconIEs(capability uint16, ies []byte) beaconInfo {
 			}
 		case ieRSN:
 			rsn = body
+			ciphers = append(ciphers, parseRSNCipherSuites(body, [3]byte{0x00, 0x0f, 0xac})...)
 		case ieVendorSpecific:
 			// Microsoft WPA1 information element: OUI 00:50:F2, type 1.
 			if len(body) >= 4 && body[0] == 0x00 && body[1] == 0x50 && body[2] == 0xf2 && body[3] == 0x01 {
 				haveWPA1 = true
+				ciphers = append(ciphers, parseRSNCipherSuites(body[4:], [3]byte{0x00, 0x50, 0xf2})...)
 			}
 		}
 	}
 	info.Security, info.PMF = classifySecurity(capability, rsn, haveWPA1)
+	if len(ciphers) > 0 {
+		unique := make(map[string]struct{}, len(ciphers))
+		for _, cipher := range ciphers {
+			unique[cipher] = struct{}{}
+		}
+		ordered := make([]string, 0, len(unique))
+		for cipher := range unique {
+			ordered = append(ordered, cipher)
+		}
+		sort.Strings(ordered)
+		info.Cipher = strings.Join(ordered, "/")
+	}
 	return info
+}
+
+func parseRSNCipherSuites(body []byte, oui [3]byte) []string {
+	if len(body) < 8 || binary.LittleEndian.Uint16(body[:2]) != 1 {
+		return nil
+	}
+	var out []string
+	appendSuite := func(suite []byte) {
+		if len(suite) != 4 || suite[0] != oui[0] || suite[1] != oui[1] || suite[2] != oui[2] {
+			return
+		}
+		name := ""
+		switch suite[3] {
+		case 1:
+			name = "WEP40"
+		case 2:
+			name = "TKIP"
+		case 4:
+			name = "CCMP"
+		case 5:
+			name = "WEP104"
+		case 8:
+			name = "GCMP"
+		case 9:
+			name = "GCMP-256"
+		case 10:
+			name = "CCMP-256"
+		}
+		if name != "" {
+			out = append(out, name)
+		}
+	}
+	appendSuite(body[2:6]) // group cipher
+	pairwiseCount := int(binary.LittleEndian.Uint16(body[6:8]))
+	if pairwiseCount > (len(body)-8)/4 {
+		return out
+	}
+	off := 8
+	for i := 0; i < pairwiseCount; i++ {
+		appendSuite(body[off : off+4])
+		off += 4
+	}
+	return out
 }
 
 // cleanSSID makes an SSID safe for the LCD, logs and file names. Hidden
@@ -307,6 +366,7 @@ type APRecord struct {
 	Channel   int       `json:"channel"`
 	Band      string    `json:"band,omitempty"`
 	Security  string    `json:"security"`
+	Cipher    string    `json:"cipher,omitempty"`
 	PMF       string    `json:"pmf,omitempty"`
 	RSSI      int       `json:"rssi_dbm"`
 	BestRSSI  int       `json:"best_rssi_dbm"`
@@ -402,7 +462,7 @@ func (inv *apInventory) ObserveBeacon(d []byte, rssi int8, freqMHz, hintChannel 
 	if !(info.Hidden && ap.SSID != "" && !ap.Hidden) {
 		ap.SSID, ap.Hidden = info.SSID, info.Hidden
 	}
-	ap.Security, ap.PMF = info.Security, info.PMF
+	ap.Security, ap.Cipher, ap.PMF = info.Security, info.Cipher, info.PMF
 	if channel > 0 {
 		ap.Channel = channel
 	}

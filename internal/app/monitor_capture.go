@@ -558,6 +558,7 @@ func handleFrame(frame []byte) {
 	if len(d) < 2 {
 		return
 	}
+	observeWiFiSecurityFrame(d, time.Now())
 	observeWiFiInventory(d, rssi, freq)
 	fc := binary.LittleEndian.Uint16(d[0:2])
 	frameType := (fc >> 2) & 0x3

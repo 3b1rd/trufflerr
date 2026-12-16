@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,15 +11,33 @@ import (
 
 func resetLiveState(t *testing.T) {
 	t.Helper()
+	liveMonitorOff.Store(false)
 	resetPacketLedger()
 	liveSession.reset()
 	liveAPs.Reset()
+	liveWiFiSecurity.reset()
 	t.Cleanup(func() {
 		liveMonitorOff.Store(false)
 		resetPacketLedger()
 		liveSession.reset()
 		liveAPs.Reset()
+		liveWiFiSecurity.reset()
 	})
+}
+
+func TestIdleDeauthFramesFeedPassiveWiFiGuard(t *testing.T) {
+	resetLiveState(t)
+	if captureFileOpen() {
+		t.Fatal("test requires no open capture")
+	}
+	captureRunning.Store(false)
+	frame := make([]byte, 24)
+	binary.LittleEndian.PutUint16(frame[:2], uint16(12<<4))
+	handleFrame(withRadiotap(2437, -48, frame))
+	got := liveWiFiSecurity.snapshot(time.Now())
+	if got.DeauthTotal != 1 || got.DeauthLastMinute != 1 {
+		t.Fatalf("passive Wi-Fi guard did not observe idle deauth frame: %+v", got)
+	}
 }
 
 func TestIdleFramesAreAnalysedInMemoryOnly(t *testing.T) {
