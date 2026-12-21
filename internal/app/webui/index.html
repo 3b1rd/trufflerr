@@ -491,6 +491,7 @@
         <button data-page="security"><span class="nav-icon">⚑</span>Security</button>
         <button data-page="network"><span class="nav-icon">⌘</span>Network</button>
         <button data-page="files"><span class="nav-icon">▤</span>Files</button>
+        <button data-page="plugins"><span class="nav-icon">⌘</span>Plugins</button>
         <button data-page="display"><span class="nav-icon">◐</span>Display</button>
         <button data-page="system"><span class="nav-icon">⚙</span>System</button>
       </nav>
@@ -504,7 +505,7 @@
       </div>
 
       <section class="page active" id="page-capture">
-        <div class="page-head"><div><div class="eyebrow">Control center · <span id="version">0.0.1.1</span></div><h1>Capture</h1><p class="lead">Control recording, tune the capture source and manage the live packet filter.</p></div><div><span class="state" id="state">CONNECTING</span></div></div>
+        <div class="page-head"><div><div class="eyebrow">Control center · <span id="version">0.0.1.2</span></div><h1>Capture</h1><p class="lead">Control recording, tune the capture source and manage the live packet filter.</p></div><div><span class="state" id="state">CONNECTING</span></div></div>
         <div class="grid stats">
           <div class="stat"><div class="stat-label">Packets saved</div><div class="stat-value" id="packets">—</div></div>
           <div class="stat"><div class="stat-label">Capture interface</div><div class="stat-value small" id="iface">—</div></div>
@@ -689,6 +690,12 @@
         <div class="card" id="file-report-card" style="margin-top:14px"><div class="card-head"><div><h2>Capture report</h2><div class="card-sub" id="file-report-sub">Select Analyze on a recording to inspect its full report.</div></div><span class="chip" id="file-report-state">NOT STARTED</span></div><div id="file-report-content" class="empty">No report selected</div></div>
       </section>
 
+      <section class="page" id="page-plugins">
+        <div class="page-head"><div><div class="eyebrow">Extensions</div><h1>Plugins</h1><p class="lead">Run optional plugins installed in the device plugin directory. Each action starts only when you select it.</p></div><button class="btn ghost" id="refresh-plugins">↻ Refresh</button></div>
+        <div class="grid two" id="plugins-grid"><div class="card"><div class="empty">Loading plugins…</div></div></div>
+        <div class="card" style="margin-top:20px"><div class="card-head"><div><h2>Latest plugin result</h2><div class="card-sub">Output returned by the last selected plugin action.</div></div></div><div id="plugin-results" class="empty">No plugin has been run yet.</div></div>
+      </section>
+
       <section class="page" id="page-display">
         <div class="page-head"><div><div class="eyebrow">Device preferences</div><h1>Display</h1><p class="lead">Adjust the physical LCD directly from the browser. The WebUI accent follows the active LCD palette.</p></div><span class="chip" id="theme-label">TEAL</span></div>
         <div class="grid two">
@@ -786,9 +793,67 @@
       if (name === "security") loadSecurity();
       if (name === "network") loadNetwork();
       if (name === "files") loadFiles();
+      if (name === "plugins") loadPlugins();
       if (name === "system") loadDiagnostics();
     }
     document.querySelectorAll(".nav button").forEach(button => button.addEventListener("click", () => showPage(button.dataset.page)));
+
+    async function loadPlugins(reload = false) {
+      const grid = byId("plugins-grid");
+      try {
+        const data = reload ? await request("/api/plugins/reload", "POST", {}) : await request("/api/plugins");
+        const plugins = data.plugins || [];
+        if (!plugins.length) {
+          grid.innerHTML = `<div class="card">${empty("No plugins found. Add a plugin folder to the configured plugins directory and refresh.")}</div>`;
+          return;
+        }
+        grid.innerHTML = plugins.map(plugin => `
+          <article class="card">
+            <div class="card-head"><div><h2>${esc(plugin.name)}</h2><div class="card-sub">${esc(plugin.id)} · v${esc(plugin.version)}</div></div><span class="chip good">AVAILABLE</span></div>
+            <p class="muted">${esc(plugin.description || "No description")}</p>
+            <div class="actions" style="display:grid;margin-top:12px">
+              ${(plugin.actions || []).map(action => `
+                <div class="plugin-action" style="display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px">
+                  <div><strong>${esc(action.name)}</strong><div class="card-sub">${esc(action.input)} input · ${esc(action.status)}</div></div>
+                  ${action.input === "json" ? `<textarea data-plugin-input="${esc(plugin.id)}/${esc(action.id)}" rows="2" style="grid-column:1/-1" aria-label="JSON input">{}</textarea>` : ""}
+                  <button class="btn" data-plugin-run="${esc(plugin.id)}" data-action-run="${esc(action.id)}" data-input-mode="${esc(action.input)}" ${action.running ? "disabled" : ""}>${action.running ? "Running…" : "Run"}</button>
+                </div>
+              `).join("")}
+            </div>
+          </article>
+        `).join("");
+      } catch (error) {
+        grid.innerHTML = `<div class="card">${empty(error.message)}</div>`;
+      }
+    }
+
+    async function runPlugin(pluginId, actionId, input, button) {
+      button.disabled = true;
+      button.textContent = "Running…";
+      try {
+        const result = await request("/api/plugins/run", "POST", {pluginId, actionId, input});
+        const items = (result.items || []).map(item => `<div class="table-row"><strong>${esc(item.title)}</strong><span>${esc(item.detail || "—")}</span></div>`).join("");
+        byId("plugin-results").innerHTML = `<p>${esc(result.message || "Plugin completed.")}</p>${items ? `<div class="table-wrap">${items}</div>` : ""}`;
+        toast("Plugin completed");
+      } catch (error) {
+        byId("plugin-results").textContent = error.message;
+        toast(`Plugin error: ${error.message}`);
+      } finally {
+        await loadPlugins();
+      }
+    }
+
+    byId("plugins-grid").addEventListener("click", event => {
+      const button = event.target.closest("[data-plugin-run]");
+      if (!button || button.disabled) return;
+      let input = {};
+      if (button.dataset.inputMode === "json") {
+        const field = button.closest(".plugin-action")?.querySelector("[data-plugin-input]");
+        try { input = JSON.parse(field?.value || "{}"); }
+        catch { toast("Plugin input must be valid JSON"); return; }
+      }
+      runPlugin(button.dataset.pluginRun, button.dataset.actionRun, input, button);
+    });
 
     function applyTheme(data) {
       if (!data) return;
@@ -1354,6 +1419,7 @@
     byId("refresh-network").addEventListener("click", loadNetwork);
     byId("refresh-security").addEventListener("click", loadSecurity);
     byId("refresh-files").addEventListener("click", loadFiles);
+    byId("refresh-plugins").addEventListener("click", () => loadPlugins(true));
     byId("refresh-diagnostics").addEventListener("click", loadDiagnostics);
     byId("gps-refresh").addEventListener("click", loadGPS);
     byId("gps-observation-filter").addEventListener("input", applyGPSObservationFilter);

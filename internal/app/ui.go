@@ -85,6 +85,8 @@ type ui struct {
 	networkInterfaceFilter string
 	filterMode             string
 	webUI                  *webUIServer
+	plugins                *pluginManager
+	pluginDone             chan pluginCompletion
 	apSort                 APSort
 	key3RestartAt          time.Time
 }
@@ -902,7 +904,8 @@ func (u *ui) systemItems() []*menuItem {
 //	  Display   brightness, color, monochrome, invert, rotation, startup splash
 //	  System    restart, exit, power off
 func newUI(ctl *Controller) *ui {
-	u := &ui{ctl: ctl, title: "HOME", filterMode: "ALL", networkInterfaceFilter: "ALL", webUI: newWebUIServer()}
+	u := &ui{ctl: ctl, title: "HOME", filterMode: "ALL", networkInterfaceFilter: "ALL", webUI: newWebUIServer(), plugins: newPluginManager(*pluginsFlag), pluginDone: make(chan pluginCompletion, 16)}
+	u.webUI.plugins = u.plugins
 
 	captureItems := []*menuItem{
 		u.captureControlItem(),
@@ -941,6 +944,7 @@ func newUI(ctl *Controller) *ui {
 		section("Files", iconFolder, blank, u.filesItems()...),
 		section("Management", iconGear, blank,
 			u.webUIFolder(),
+			u.pluginsFolder(),
 			u.diagnosticsItem(),
 			section("Display", iconDisplay, ctl.Theme, u.displayItems()...),
 			section("System", iconGear, blank, u.systemItems()...),
@@ -1631,6 +1635,16 @@ func startLCD(ctl *Controller, startup *startupLCDSession) error {
 			case b := <-events:
 				mu.Lock()
 				u.handle(b)
+				mu.Unlock()
+				draw()
+			case completion := <-u.pluginDone:
+				mu.Lock()
+				u.reloadPage()
+				if completion.Err != nil {
+					u.setNotice("PLUGIN ERROR")
+				} else {
+					u.setNotice("PLUGIN COMPLETE")
+				}
 				mu.Unlock()
 				draw()
 			case <-tick.C:

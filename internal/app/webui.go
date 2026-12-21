@@ -123,6 +123,7 @@ func selectWebUIInterface(interfaces []webUIInterface, routeInterface string) (w
 
 type webUIServer struct {
 	mu      sync.Mutex
+	plugins *pluginManager
 	server  *http.Server
 	iface   string
 	pin     string
@@ -165,7 +166,7 @@ func (w *webUIServer) Start(iface, ip string, ctl *Controller) error {
 	}
 
 	srv := &http.Server{
-		Handler:           newWebUIHandler(ctl, pin, sessionToken),
+		Handler:           newWebUIHandler(ctl, pin, sessionToken, w.plugins),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
@@ -418,6 +419,12 @@ type webUIStorageStatus struct {
 	FreeBytes uint64 `json:"freeBytes"`
 }
 
+type webUIPluginRunRequest struct {
+	PluginID string          `json:"pluginId"`
+	ActionID string          `json:"actionId"`
+	Input    json.RawMessage `json:"input,omitempty"`
+}
+
 type webUIFileAnalysis struct {
 	Name     string         `json:"name"`
 	State    string         `json:"state"`
@@ -466,8 +473,12 @@ type webUINetworkData struct {
 	Conversations []storage.ConversationRecord    `json:"conversations"`
 }
 
-func newWebUIHandler(ctl *Controller, pin, sessionToken string) http.Handler {
+func newWebUIHandler(ctl *Controller, pin, sessionToken string, pluginManagers ...*pluginManager) http.Handler {
 	mux := http.NewServeMux()
+	var plugins *pluginManager
+	if len(pluginManagers) > 0 {
+		plugins = pluginManagers[0]
+	}
 	index, err := webUIFiles.ReadFile("webui/index.html")
 	if err != nil {
 		panic(err)
@@ -585,6 +596,72 @@ func newWebUIHandler(ctl *Controller, pin, sessionToken string) http.Handler {
 		}
 		return true
 	}
+
+	mux.HandleFunc("/api/plugins", func(w http.ResponseWriter, r *http.Request) {
+		if !get(w, r) {
+			return
+		}
+		var available []PluginInfo
+		if plugins != nil {
+			available = plugins.List()
+		}
+		if available == nil {
+			available = []PluginInfo{}
+		}
+		writeWebUIJSON(w, http.StatusOK, map[string]any{"plugins": available})
+	})
+
+	mux.HandleFunc("/api/plugins/reload", func(w http.ResponseWriter, r *http.Request) {
+		if !post(w, r) {
+			return
+		}
+		if plugins == nil {
+			writeWebUIError(w, http.StatusServiceUnavailable, "Plugin system is unavailable.")
+			return
+		}
+		if err := plugins.Reload(); err != nil {
+			writeWebUIError(w, http.StatusInternalServerError, "Could not scan the plugin directory.")
+			return
+		}
+		writeWebUIJSON(w, http.StatusOK, map[string]any{"plugins": plugins.List()})
+	})
+
+	mux.HandleFunc("/api/plugins/run", func(w http.ResponseWriter, r *http.Request) {
+		if !post(w, r) {
+			return
+		}
+		if plugins == nil {
+			writeWebUIError(w, http.StatusServiceUnavailable, "Plugin system is unavailable.")
+			return
+		}
+		var request webUIPluginRunRequest
+		if err := decodeWebUIJSON(w, r, &request); err != nil {
+			writeWebUIError(w, http.StatusBadRequest, "Invalid plugin request.")
+			return
+		}
+		if request.PluginID == "" || request.ActionID == "" {
+			writeWebUIError(w, http.StatusBadRequest, "Plugin and action are required.")
+			return
+		}
+		mode, ok := plugins.ActionInput(request.PluginID, request.ActionID)
+		if !ok {
+			writeWebUIError(w, http.StatusNotFound, "Plugin action was not found.")
+			return
+		}
+		input, err := pluginInput(mode, request.Input)
+		if err != nil {
+			writeWebUIError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), pluginMaxTTL)
+		defer cancel()
+		response, err := plugins.Run(ctx, request.PluginID, request.ActionID, input)
+		if err != nil {
+			writeWebUIError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeWebUIJSON(w, http.StatusOK, response)
+	})
 
 	mux.HandleFunc("/api/gps", func(w http.ResponseWriter, r *http.Request) {
 		if !get(w, r) {

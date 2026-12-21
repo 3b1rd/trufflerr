@@ -81,6 +81,7 @@ var (
 	maxFileMiBFlag = flag.Int("max-file-mib", 128, "maximum size of each PCAPNG segment in MiB (0 disables splitting)")
 	minFreeMiBFlag = flag.Int("min-free-mib", 256, "minimum free disk space in MiB before capture pauses (0 disables the guard)")
 	verboseFlag    = flag.Bool("verbose", stdoutIsTerminal(), "print one console line per beacon (default: only when stdout is a terminal, so the systemd journal is not flooded)")
+	pluginsFlag    = flag.String("plugins", "plugins", "directory containing external plugins")
 	versionFlag    = flag.Bool("version", false, "print version and exit")
 )
 

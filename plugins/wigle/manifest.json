@@ -1,0 +1,17 @@
+{
+  "id": "wigle",
+  "name": "WiGLE",
+  "version": "0.1.0",
+  "description": "Look up observed access-point BSSIDs in the WiGLE database.",
+  "command": "python3",
+  "args": ["wigle.py"],
+  "environment": ["WIGLE_API_NAME", "WIGLE_API_TOKEN"],
+  "actions": [
+    {
+      "id": "lookup",
+      "name": "Lookup nearby APs",
+      "input": "access_points",
+      "timeout_seconds": 75
+    }
+  ]
+}

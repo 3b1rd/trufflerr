@@ -14,7 +14,7 @@
   <img alt="Target" src="https://img.shields.io/badge/target-ARMv6-success">
   <img alt="Capture" src="https://img.shields.io/badge/capture-Wi--Fi%20%2B%20Ethernet-blue">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue.svg">
-  <img alt="Release" src="https://img.shields.io/badge/release-0.0.1.1-orange">
+  <img alt="Release" src="https://img.shields.io/badge/release-0.0.1.2-orange">
 </p>
 
 Trufflerr turns a small Linux device into a self-contained packet-capture appliance. Capture 802.11 traffic through a compatible Wi-Fi adapter in monitor mode, or collect Ethernet frames from a wired interface. Review packets and network activity on the device, and save recordings as standard PCAPNG files.
@@ -31,6 +31,7 @@ Trufflerr turns a small Linux device into a self-contained packet-capture applia
 - **Capture diagnostics** — monitor packet counters, drops, write errors, recording status, and storage health.
 - **Local network history** — retain observed devices and protocol activity locally, with MAC vendor lookup from an embedded OUI database.
 - **Standalone LCD interface** — operate capture, analysis, files, and settings using the display, joystick, and hardware buttons; the home menu also provides a compact GPS status and position page when a receiver is connected, plus a passive Security page for disconnect-frame activity and access-point security-profile consistency checks.
+- **Plugins** — extend Trufflerr with external user-created plugins, including the bundled WiGLE lookup.
 - **WebUI** — toggle the browser server on or off from the LCD; it automatically binds to the default-route IPv4 interface. The browser exposes capture, full-screen live analysis, a grouped Security dashboard, network intelligence, PCAPNG management, display preferences, diagnostics, system actions, and a live GPS receiver panel with Leaflet maps for the device position and geotagged passive observations. The authenticated `/api/security` endpoint provides the rolling frame counters, burst state, recent events and access-point review groups.
 
 The [Trufflerr Wiki](https://github.com/3b1rd/trufflerr/wiki) contains the full user and technical documentation.

@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -273,7 +274,7 @@ func TestNewUIPlacesManagementItemsInManagementFolder(t *testing.T) {
 	for _, item := range children {
 		labels[item.label] = item
 	}
-	for _, label := range []string{"WebUI", "Diagnostics", "Display", "System"} {
+	for _, label := range []string{"WebUI", "Plugins", "Diagnostics", "Display", "System"} {
 		if labels[label] == nil {
 			t.Errorf("Management folder missing %q", label)
 		}
@@ -282,7 +283,7 @@ func TestNewUIPlacesManagementItemsInManagementFolder(t *testing.T) {
 		t.Fatal("WebUI folder is missing its icon or toggle control")
 	}
 	for _, item := range u.items {
-		if item.label == "WebUI" || item.label == "Diagnostics" || item.label == "Display" || item.label == "System" {
+		if item.label == "WebUI" || item.label == "Plugins" || item.label == "Diagnostics" || item.label == "Display" || item.label == "System" {
 			t.Errorf("%q should no longer be a root menu item", item.label)
 		}
 	}
@@ -632,5 +633,66 @@ func TestWebUIUsesCapsStatusTypography(t *testing.T) {
 		if !strings.Contains(page, label) {
 			t.Errorf("WebUI is missing caps label %q", label)
 		}
+	}
+}
+
+func TestWebUIPluginEndpointsRequireAuthenticationAndRun(t *testing.T) {
+	root := pluginTestDir(t)
+	writePluginFixture(t, root, "./run.sh", 0)
+	script := "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"ok\":true,\"message\":\"plugin result\"}'\n"
+	if err := os.WriteFile(filepath.Join(root, "sample", "run.sh"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write plugin command: %v", err)
+	}
+	manager := newPluginManager(root)
+	ctl := newController("wlan0", []int{1, 6, 11}, 300*time.Millisecond, FilterConfig{})
+	server := httptest.NewServer(newWebUIHandler(ctl, "12345678", "plugin-test-session", manager))
+	defer server.Close()
+
+	response, err := http.Get(server.URL + "/api/plugins")
+	if err != nil {
+		t.Fatalf("GET unauthenticated plugins: %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated plugins status = %d, want %d", response.StatusCode, http.StatusUnauthorized)
+	}
+
+	client := &http.Client{Jar: mustCookieJar(t)}
+	login, err := client.Post(server.URL+"/api/login", "application/json", strings.NewReader(`{"pin":"12345678"}`))
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	login.Body.Close()
+	if login.StatusCode != http.StatusOK {
+		t.Fatalf("login status = %d, want %d", login.StatusCode, http.StatusOK)
+	}
+
+	response, err = client.Get(server.URL + "/api/plugins")
+	if err != nil {
+		t.Fatalf("GET plugins: %v", err)
+	}
+	var listed struct {
+		Plugins []PluginInfo `json:"plugins"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&listed); err != nil {
+		response.Body.Close()
+		t.Fatalf("decode plugin list: %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || len(listed.Plugins) != 1 || listed.Plugins[0].ID != "sample" {
+		t.Fatalf("unexpected plugin list: status=%d plugins=%#v", response.StatusCode, listed.Plugins)
+	}
+
+	response, err = client.Post(server.URL+"/api/plugins/run", "application/json", strings.NewReader(`{"pluginId":"sample","actionId":"run","input":{}}`))
+	if err != nil {
+		t.Fatalf("POST plugin run: %v", err)
+	}
+	defer response.Body.Close()
+	var result PluginResponse
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatalf("decode plugin result: %v", err)
+	}
+	if response.StatusCode != http.StatusOK || !result.OK || result.Message != "plugin result" {
+		t.Fatalf("plugin run status=%d result=%#v", response.StatusCode, result)
 	}
 }

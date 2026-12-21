@@ -1,0 +1,15 @@
+{
+  "id": "template",
+  "name": "Example plugin",
+  "version": "0.1.0",
+  "description": "A minimal plugin example to copy and customize.",
+  "command": "python3",
+  "args": ["main.py"],
+  "actions": [
+    {
+      "id": "hello",
+      "name": "Run example",
+      "input": "none"
+    }
+  ]
+}

@@ -31,7 +31,16 @@ if ! sh "$PWM_SETUP"; then
   exit 1
 fi
 
-install -d -m 0755 "$APP_HOME" "$DATA_HOME"
+install -d -m 0755 "$APP_HOME" "$DATA_HOME" "$DATA_HOME/plugins"
+# Seed the built-in plugins once without overwriting local plugin edits or
+# credentials on subsequent application upgrades.
+for plugin in "$SCRIPT_DIR/../plugins/"*; do
+  [ -d "$plugin" ] || continue
+  plugin_name=$(basename "$plugin")
+  if [ ! -e "$DATA_HOME/plugins/$plugin_name" ]; then
+    cp -R "$plugin" "$DATA_HOME/plugins/$plugin_name"
+  fi
+done
 install -m 0755 "$BINARY" "$APP_HOME/trufflerr"
 install -m 0644 "$SERVICE_FILE" /etc/systemd/system/trufflerr.service
 systemctl daemon-reload
