@@ -69,31 +69,31 @@ func (u *ui) pluginInfoItems(plugin PluginInfo) []*menuItem {
 	return items
 }
 
-func (u *ui) pluginActionItems(pluginID string, action PluginActionInfo) []*menuItem {
-	state := u.plugins.Status(pluginID, action.ID)
+func (u *ui) pluginActionItems(pluginID string, actionInfo PluginActionInfo) []*menuItem {
+	state := u.plugins.Status(pluginID, actionInfo.ID)
 	run := &menuItem{
 		icon: staticIcon(iconPlay), label: "Run plugin",
 		value: func() string {
-			if u.plugins.Status(pluginID, action.ID).Running {
+			if u.plugins.Status(pluginID, actionInfo.ID).Running {
 				return "RUNNING"
 			}
 			return "RUN"
 		},
 		hint: "OK:run plugin",
 		do: func(a action) {
-			if a != actPress || u.plugins.Status(pluginID, action.ID).Running {
+			if a != actPress || u.plugins.Status(pluginID, actionInfo.ID).Running {
 				return
 			}
-			input, err := pluginInput(action.Input, nil)
+			input, err := pluginInput(actionInfo.Input, nil)
 			if err != nil {
 				u.setNotice("PLUGIN INPUT ERROR")
 				return
 			}
 			u.setNotice("PLUGIN RUNNING")
 			go func() {
-				response, runErr := u.plugins.Run(context.Background(), pluginID, action.ID, input)
+				response, runErr := u.plugins.Run(context.Background(), pluginID, actionInfo.ID, input)
 				if u.pluginDone != nil {
-					completion := pluginCompletion{PluginID: pluginID, ActionID: action.ID, Response: response, Err: runErr}
+					completion := pluginCompletion{PluginID: pluginID, ActionID: actionInfo.ID, Response: response, Err: runErr}
 					select {
 					case u.pluginDone <- completion:
 					default:
@@ -105,7 +105,7 @@ func (u *ui) pluginActionItems(pluginID string, action PluginActionInfo) []*menu
 	items := []*menuItem{
 		run,
 		valueItem(iconDot, "Status", func() string {
-			current := u.plugins.Status(pluginID, action.ID)
+			current := u.plugins.Status(pluginID, actionInfo.ID)
 			switch {
 			case current.Running:
 				return "RUNNING"
