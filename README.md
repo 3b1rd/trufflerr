@@ -50,10 +50,6 @@ Trufflerr runs on Linux and is designed for compact Raspberry Pi devices, includ
 
 Trufflerr starts idle and does not record until capture is explicitly started by the operator. The LCD is optional when using a deployment that does not require the on-device controls.
 
-## Updating to 0.0.1.3
-
-For an existing Linux ARMv6 installation, unpack the release, run `chmod +x build/trufflerr` and then run `sudo sh deploy/install-service.sh` from its root with Python 3 installed. The installer restarts the service, so save any open recording first. It copies missing plugin directories and preserves existing ones, including local settings. For a source build, use `make build-armv6` before installing.
-
 ## GPS and recording reliability
 
 The receiver accepts GGA, RMC and GLL sentences from different NMEA talkers. The default serial speed is 9600 baud (8N1). Set `TRUFFLERR_GPS_DEVICE` to a specific receiver when multiple serial devices are attached. A stable path under `/dev/serial/by-id/` is preferable. The optional `TRUFFLERR_GPS_BAUD` setting accepts 4800, 9600, 19200, 38400, 57600, 115200 or `auto`. Auto tries each speed on the selected port and waits four seconds for a sentence. Choose a fixed rate for slower receivers. Binary-only receivers need NMEA output enabled.
