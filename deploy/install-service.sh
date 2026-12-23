@@ -17,6 +17,13 @@ if [ ! -x "$BINARY" ]; then
   exit 1
 fi
 
+# Keep the existing application running while fetching optional dependencies.
+if [ -d "$SCRIPT_DIR/../plugins/pisugar" ] && [ "${TRUFFLERR_INSTALL_PISUGAR:-1}" != 0 ]; then
+  if ! sh "$SCRIPT_DIR/install-pisugar.sh"; then
+    echo "Warning: PiSugar setup failed. Check pisugar-server.service and rerun the installer to retry." >&2
+  fi
+fi
+
 if systemctl is-active --quiet trufflerr.service; then
   systemctl stop trufflerr.service
   SERVICE_WAS_ACTIVE=1

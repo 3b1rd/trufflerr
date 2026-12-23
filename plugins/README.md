@@ -18,6 +18,10 @@ Choose **Read** in the selected plugin and then **Run plugin** on the LCD. Run i
 
 ## PiSugar
 
+On Raspberry Pi OS, installation and upgrades through `deploy/install-service.sh` install the PiSugar Power Manager server if missing and start it if stopped. A fresh setup enables I²C via `raspi-config` when available and uses the package default (PiSugar 3). For PiSugar 2, run `sudo dpkg-reconfigure pisugar-server` and select the board. Existing settings are preserved. The manager can expose network services, including its web interface on port 8421. Restrict access to trusted devices.
+
+To skip setup on a device without PiSugar, run `sudo TRUFFLERR_INSTALL_PISUGAR=0 sh deploy/install-on-device.sh` from the checkout. If setup fails, Trufflerr installation continues. Retry with `sudo sh deploy/install-pisugar.sh`.
+
 Requires Python 3.9+ and [PiSugar Power Manager](https://docs.pisugar.com/docs/product-wiki/battery/pisugar-power-manager) configured for the attached board. Select **Management → Plugins → PiSugar → Battery level → Run plugin** or run the action in WebUI. Run again for a new snapshot.
 
 The plugin requests only `get battery` and `get model`. It tries the local Unix socket at `/tmp/pisugar-server.sock` and then TCP at `127.0.0.1:8423`. If neither is accessible, check the local service and its socket permissions. No external connection or direct I²C access is needed.
