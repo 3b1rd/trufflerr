@@ -50,20 +50,6 @@ Trufflerr runs on Linux and is designed for compact Raspberry Pi devices, includ
 
 Trufflerr starts idle and does not record until capture is explicitly started by the operator. The LCD is optional when using a deployment that does not require the on-device controls.
 
-## GPS and recording reliability
-
-The receiver accepts GGA, RMC and GLL sentences from different NMEA talkers. The default serial speed is 9600 baud (8N1). Set `TRUFFLERR_GPS_DEVICE` to a specific receiver when multiple serial devices are attached. A stable path under `/dev/serial/by-id/` is preferable. The optional `TRUFFLERR_GPS_BAUD` setting accepts 4800, 9600, 19200, 38400, 57600, 115200 or `auto`. Auto tries each speed on the selected port and waits four seconds for a sentence. Choose a fixed rate for slower receivers. Binary-only receivers need NMEA output enabled.
-
-For systemd, use `sudo systemctl edit trufflerr` and add the following lines, substituting the actual port. Restart the service after saving any open capture.
-
-```ini
-[Service]
-Environment=TRUFFLERR_GPS_DEVICE=/dev/ttyACM0
-Environment=TRUFFLERR_GPS_BAUD=auto
-```
-
-A position expires after ten seconds even if other sentences are still arriving. A silent stream is reopened after fifteen seconds. In GPS JSONL tracks, `fixAt` records when the device received a position and `timestamp` records when it sampled that position. Both use UTC. Automatically generated filenames skip existing tracks. A failed PCAPNG flush stops recording and sets the write error flag in Diagnostics.
-
 ## Code layout
 
 - `internal/plugin` owns manifest validation, discovery, execution limits, process environment and result state. It has no dependency on the LCD, HTTP or application state.
