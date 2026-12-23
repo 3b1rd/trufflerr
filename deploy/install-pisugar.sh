@@ -29,6 +29,9 @@ if ! systemctl cat "$service" >/dev/null 2>&1; then
   elif [ ! -e /dev/i2c-1 ]; then
     echo "Warning: enable I2C manually for PiSugar." >&2
   fi
+  # Allow _apt to traverse the private directory and read the finished package.
+  chmod 0644 "$work/$package"
+  chmod 0711 "$work"
   apt-get install -y "$work/$package"
   systemctl daemon-reload
 fi
