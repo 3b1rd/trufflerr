@@ -1,0 +1,18 @@
+{
+  "id": "thermal",
+  "name": "Temperature",
+  "version": "1.0.0",
+  "description": "Read up to eight Linux thermal zones in degrees Celsius.",
+  "command": "python3",
+  "args": [
+    "main.py"
+  ],
+  "actions": [
+    {
+      "id": "read",
+      "name": "Read temperature",
+      "input": "none",
+      "timeout_seconds": 5
+    }
+  ]
+}

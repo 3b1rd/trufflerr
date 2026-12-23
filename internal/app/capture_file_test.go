@@ -229,3 +229,40 @@ func TestCaptureFileRollsOverAtConfiguredSize(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOrphanTrackReservesCaptureName(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	path := nextCapturePathInDirForInterface(dir, "eth0", now)
+	if err := os.WriteFile(path+".gps.jsonl", []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if nextCapturePathInDirForInterface(dir, "eth0", now) == path {
+		t.Fatal("reused old track name")
+	}
+}
+
+func TestFlushFailureStopsRecordingOnce(t *testing.T) {
+	running, failed, count := captureRunning.Load(), captureWriteFailed.Load(), captureWriteErrors.Load()
+	if err := openCaptureFile(filepath.Join(t.TempDir(), "flush.pcapng")); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		closeCaptureFile()
+		captureRunning.Store(running)
+		captureWriteFailed.Store(failed)
+		captureWriteErrors.Store(count)
+	}()
+	captureRunning.Store(true)
+	if err := pcapWriter.f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := flushCapture(); err == nil {
+			t.Fatal("missing flush failure")
+		}
+	}
+	if captureRunning.Load() || !captureWriteFailed.Load() || captureWriteErrors.Load() != count+1 {
+		t.Fatal("incorrect write failure state")
+	}
+}

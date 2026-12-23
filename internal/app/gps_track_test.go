@@ -56,7 +56,7 @@ func TestCaptureGPSTrackWritesJSONLAtSamplingInterval(t *testing.T) {
 		if err := json.Unmarshal(scanner.Bytes(), &sample); err != nil {
 			t.Fatalf("decode GPS sample: %v", err)
 		}
-		if sample.Version != 1 || sample.Source != "receiver_position" || sample.Latitude < 48.1 || sample.Longitude < 11.5 {
+		if sample.FixAt.IsZero() || sample.Version != 1 || sample.Source != "receiver_position" || sample.Latitude < 48.1 || sample.Longitude < 11.5 {
 			t.Fatalf("unexpected GPS sample: %#v", sample)
 		}
 		count++

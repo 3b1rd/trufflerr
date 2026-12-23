@@ -1,0 +1,18 @@
+{
+  "id": "uptime",
+  "name": "Uptime",
+  "version": "1.0.0",
+  "description": "Show time since boot and system load averages.",
+  "command": "python3",
+  "args": [
+    "main.py"
+  ],
+  "actions": [
+    {
+      "id": "read",
+      "name": "Read uptime",
+      "input": "none",
+      "timeout_seconds": 5
+    }
+  ]
+}

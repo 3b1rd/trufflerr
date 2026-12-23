@@ -90,6 +90,7 @@ func TestNavigationWrapsAndFolderNavigation(t *testing.T) {
 	if u.sel != 0 {
 		t.Fatalf("selection should wrap to first root item, got %d", u.sel)
 	}
+	u.handle(btnDown)
 	u.handle(btnRight)
 	if len(u.pages) != 1 || u.title != "Capture" {
 		t.Fatalf("folder not opened: depth=%d title=%q", len(u.pages), u.title)
@@ -102,6 +103,7 @@ func TestNavigationWrapsAndFolderNavigation(t *testing.T) {
 
 func TestCaptureMenuUsesCaptureControlInsteadOfNewFileEntry(t *testing.T) {
 	u, _ := testUI(t)
+	selectMenuItemByLabel(t, u, "Capture")
 	u.handle(btnPress)
 	for _, item := range u.items {
 		if strings.EqualFold(item.label, "New file") {
@@ -115,6 +117,7 @@ func TestCaptureMenuUsesCaptureControlInsteadOfNewFileEntry(t *testing.T) {
 
 func TestFolderNavigationAndControllerSettings(t *testing.T) {
 	u, ctl := testUI(t)
+	selectMenuItemByLabel(t, u, "Capture")
 	u.handle(btnRight) // RIGHT acts as OK: enter Capture folder
 	u.handle(btnDown)  // Start / Pause control
 	u.handle(btnPress)
@@ -404,25 +407,25 @@ func TestGPSMenuHasPersistentMasterToggle(t *testing.T) {
 	}
 	u.back()
 	ctl.SetGPSEnabled(false)
-	if got := u.items[3].value(); got != "OFF" {
+	if got := u.items[4].value(); got != "OFF" {
 		t.Fatalf("GPS home-menu state after disabling = %q, want OFF", got)
 	}
 }
 
 func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
 	u, ctl := testUI(t)
-	assertLabels(t, "HOME", u.items, "Capture", "Analyzer", "Network", "GPS", "Security", "Files", "Management")
-	if u.items[6].icon() != iconGear {
+	assertLabels(t, "HOME", u.items, "Clock", "Capture", "Analyzer", "Network", "GPS", "Security", "Files", "Management")
+	if u.items[7].icon() != iconGear {
 		t.Fatal("Management must use the dedicated management icon")
 	}
-	if u.items[3].icon() != iconGPS {
+	if u.items[4].icon() != iconGPS {
 		t.Fatal("GPS must use the dedicated GPS icon")
 	}
-	if got := u.items[3].value(); got != "NO DONGLE" {
+	if got := u.items[4].value(); got != "NO DONGLE" {
 		t.Fatalf("initial GPS summary = %q, want NO DONGLE", got)
 	}
 	ctl.gps.processNMEALine("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47")
-	if got := u.items[3].value(); got != "FIX 8 SAT" {
+	if got := u.items[4].value(); got != "FIX 8 SAT" {
 		t.Fatalf("GPS summary after fix = %q, want FIX 8 SAT", got)
 	}
 	openFolder(t, u, "GPS")
@@ -488,18 +491,19 @@ func TestMenuLayoutGroupsEachFeatureOnce(t *testing.T) {
 	u.handle(btnLeft)
 	u.handle(btnLeft)
 
-	openFolder(t, u, "Display")
+	openFolder(t, u, "Management", "Display")
 	assertLabels(t, "Display", u.items, "Back", "Brightness", "Color", "Monochrome", "Invert colors", "Rotation", "Startup splash")
 	u.handle(btnLeft)
 
 	u.handle(btnLeft)
+	openFolder(t, u, "Management")
 	selectMenuItemByLabel(t, u, "Diagnostics")
 	u.handle(btnPress)
 	assertLabels(t, "DIAGNOSTICS", u.items, "Back", "Write status", "Disk guard", "Kernel drops", "Queue freezes", "Write errors", "Malformed ring", "Kernel packets", "Frames received", "Current file", "File rollovers", "Max file", "Min free")
 	u.handle(btnLeft)
 	u.handle(btnLeft)
 
-	openFolder(t, u, "System")
+	openFolder(t, u, "Management", "System")
 	assertLabels(t, "System", u.items, "Back", "Restart", "Exit", "Power off")
 }
 
@@ -527,7 +531,7 @@ func TestNoLabelAppearsTwiceOnOnePage(t *testing.T) {
 
 func TestStartupSplashToggleInDisplay(t *testing.T) {
 	u, ctl := testUI(t)
-	openFolder(t, u, "Display")
+	openFolder(t, u, "Management", "Display")
 	selectMenuItemByLabel(t, u, "Startup splash")
 	if u.items[u.sel].value() != "ON" {
 		t.Fatal("splash should default to ON")
@@ -540,7 +544,7 @@ func TestStartupSplashToggleInDisplay(t *testing.T) {
 
 func TestDisplayBrightnessHasTenPercentMinimum(t *testing.T) {
 	u, ctl := testUI(t)
-	openFolder(t, u, "Display")
+	openFolder(t, u, "Management", "Display")
 	selectMenuItemByLabel(t, u, "Brightness")
 	if got, want := u.items[u.sel].value(), "100%"; got != want {
 		t.Fatalf("default brightness label = %q, want %q", got, want)
@@ -568,12 +572,13 @@ func TestDisplayBrightnessHasTenPercentMinimum(t *testing.T) {
 	}
 }
 
-func TestDiagnosticsIsSeparateRootMenuItem(t *testing.T) {
+func TestDiagnosticsIsInManagement(t *testing.T) {
 	u, _ := testUI(t)
 	selectMenuItemByLabel(t, u, "Files")
 	u.handle(btnPress)
 	assertLabels(t, "Files", u.items, "Back", "PCAP files", "By vendor", "Last capture", "Disk used", "Free disk")
 	u.handle(btnLeft)
+	openFolder(t, u, "Management")
 	selectMenuItemByLabel(t, u, "Diagnostics")
 	u.handle(btnPress)
 	if u.title != "DIAGNOSTICS" {
@@ -583,8 +588,8 @@ func TestDiagnosticsIsSeparateRootMenuItem(t *testing.T) {
 		t.Fatalf("verdict rows must come first, got %v", labelsOf(u.items[:3]))
 	}
 	u.handle(btnKey2)
-	if u.title != "HOME" {
-		t.Fatalf("KEY2 should return to the root menu, got %q", u.title)
+	if u.title != "Management" {
+		t.Fatalf("KEY2 should return to Management, got %q", u.title)
 	}
 }
 
@@ -761,6 +766,7 @@ func TestSaveAndStartNewCaptureFromUI(t *testing.T) {
 	})
 	u, ctl := testUI(t)
 	oldPath := currentCapturePath()
+	selectMenuItemByLabel(t, u, "Capture")
 	u.handle(btnRight) // Capture folder via RIGHT/OK
 	u.handle(btnDown)  // Capture row
 	u.handle(btnDown)  // Save & stop row
@@ -927,6 +933,7 @@ func TestIdleCaptureCanBeStartedFromCaptureMenu(t *testing.T) {
 		t.Fatal("controller must be idle before user input")
 	}
 
+	selectMenuItemByLabel(t, u, "Capture")
 	u.handle(btnRight) // Open the Capture folder.
 	u.handle(btnDown)  // Skip the Back row and select Capture.
 	u.handle(btnRight) // Start Capture.
@@ -964,7 +971,7 @@ func TestAnalyzerProtocolFilterAndAppearanceColorMenu(t *testing.T) {
 	}
 	u.handle(btnLeft) // back to Analyzer
 	u.handle(btnLeft) // back to root (selection restored on Analyzer)
-	openFolder(t, u, "Display")
+	openFolder(t, u, "Management", "Display")
 	selectMenuItemByLabel(t, u, "Color")
 	u.handle(btnRight) // Teal -> Green
 	if got := ctl.Theme(); got != "Green" {
@@ -1048,7 +1055,7 @@ func TestSystemRestartAndKey3Shortcut(t *testing.T) {
 	}
 
 	// System → Restart requires the normal double-confirm action.
-	openFolder(t, u, "System")
+	openFolder(t, u, "Management", "System")
 	u.handle(btnDown) // Restart
 	if u.items[u.sel].label != "Restart" {
 		t.Fatalf("selected System item = %q, want Restart", u.items[u.sel].label)
@@ -1310,7 +1317,7 @@ func TestSessionAndWiFiMenusRenderLiveData(t *testing.T) {
 func TestWiFiSecurityIsInHomeMenuWithCompactStatus(t *testing.T) {
 	liveWiFiSecurity.reset()
 	u, _ := testUI(t)
-	assertLabels(t, "HOME", u.items, "Capture", "Analyzer", "Network", "GPS", "Security", "Files", "Management")
+	assertLabels(t, "HOME", u.items, "Clock", "Capture", "Analyzer", "Network", "GPS", "Security", "Files", "Management")
 	for _, item := range u.items {
 		if item.label == "Gopher" {
 			t.Fatal("Gopher mode should be removed from the home menu")
@@ -1322,11 +1329,11 @@ func TestWiFiSecurityIsInHomeMenuWithCompactStatus(t *testing.T) {
 		}
 	}
 	openFolder(t, u, "Security")
-	assertLabels(t, "Security", u.items, "Interface", "Frame activity", "AP profiles")
-	if u.items[0].value() != "Wi-Fi" {
-		t.Fatalf("Security interface label = %q, want Wi-Fi", u.items[0].value())
+	assertLabels(t, "Security", u.items, "Back", "Interface", "Frame activity", "AP profiles")
+	if u.items[1].value() != "Wi-Fi" {
+		t.Fatalf("Security interface label = %q, want Wi-Fi", u.items[1].value())
 	}
-	for _, item := range u.items[1:] {
+	for _, item := range u.items[2:] {
 		switch item.label {
 		case "Frame activity":
 			if got := item.value(); got != "OPEN" {
@@ -1346,7 +1353,7 @@ func TestWiFiSecurityIsInHomeMenuWithCompactStatus(t *testing.T) {
 	}
 	u.handle(btnLeft)
 	openFolder(t, u, "AP profiles")
-	if len(u.items) != 1 || u.items[0].label != "NONE" {
+	if len(u.items) != 2 || u.items[1].label != "NONE" {
 		t.Fatalf("empty AP profiles view = %#v, want NONE placeholder", labelsOf(u.items))
 	}
 	u.handle(btnLeft)
@@ -1377,7 +1384,7 @@ func TestSecurityInterfaceStatusUnknownIsDash(t *testing.T) {
 		t.Fatalf("unknown Security status = %q, want —", got)
 	}
 	openFolder(t, u, "Security")
-	if got := u.items[0].value(); got != "—" {
+	if got := u.items[1].value(); got != "—" {
 		t.Fatalf("unknown interface row = %q, want —", got)
 	}
 }

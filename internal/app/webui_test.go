@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"trufflerr/internal/plugin"
 )
 
 func TestDiscoverWebUIInterfacesReturnsIPv4Addresses(t *testing.T) {
@@ -373,8 +374,15 @@ func TestWebUIMonochromePaletteCoversSemanticColors(t *testing.T) {
 			t.Errorf("monochrome palette is missing %s", token)
 		}
 	}
-	if !strings.Contains(content, `.state.warn { color: var(--warning); border-color: var(--warning-line); background: var(--warning-bg); }`) {
-		t.Error("warning state does not use theme-aware grayscale tokens")
+	_, warning, found := strings.Cut(content, ".state.warn {")
+	if !found {
+		t.Fatal("missing warning rule")
+	}
+	rule, _, _ := strings.Cut(warning, "}")
+	for _, token := range []string{"var(--warning)", "var(--warning-line)", "var(--warning-bg)"} {
+		if !strings.Contains(rule, token) {
+			t.Errorf("warning rule missing %s", token)
+		}
 	}
 	if !strings.Contains(content, `.btn.danger { border-color: var(--danger-button-line); color: var(--danger-button-text); background: var(--danger-button-bg); }`) {
 		t.Error("danger buttons do not use theme-aware grayscale tokens")
@@ -499,6 +507,7 @@ func TestNormalizeWebUIPIN(t *testing.T) {
 func TestWebUIMenuHasSingleServerToggleAndNoMinimize(t *testing.T) {
 	ctl := newController("wlan0", []int{1, 6, 11}, 300*time.Millisecond, FilterConfig{})
 	u := newUI(ctl)
+	openFolder(t, u, "Management")
 	var webFolder *menuItem
 	for _, item := range u.items {
 		if item.label == "WebUI" {
@@ -643,7 +652,7 @@ func TestWebUIPluginEndpointsRequireAuthenticationAndRun(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "sample", "run.sh"), []byte(script), 0o755); err != nil {
 		t.Fatalf("write plugin command: %v", err)
 	}
-	manager := newPluginManager(root)
+	manager := plugin.New(root)
 	ctl := newController("wlan0", []int{1, 6, 11}, 300*time.Millisecond, FilterConfig{})
 	server := httptest.NewServer(newWebUIHandler(ctl, "12345678", "plugin-test-session", manager))
 	defer server.Close()
@@ -672,7 +681,7 @@ func TestWebUIPluginEndpointsRequireAuthenticationAndRun(t *testing.T) {
 		t.Fatalf("GET plugins: %v", err)
 	}
 	var listed struct {
-		Plugins []PluginInfo `json:"plugins"`
+		Plugins []plugin.Info `json:"plugins"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&listed); err != nil {
 		response.Body.Close()
@@ -688,7 +697,7 @@ func TestWebUIPluginEndpointsRequireAuthenticationAndRun(t *testing.T) {
 		t.Fatalf("POST plugin run: %v", err)
 	}
 	defer response.Body.Close()
-	var result PluginResponse
+	var result plugin.Response
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 		t.Fatalf("decode plugin result: %v", err)
 	}

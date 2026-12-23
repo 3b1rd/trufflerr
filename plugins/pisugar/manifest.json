@@ -1,0 +1,10 @@
+{
+  "id": "pisugar",
+  "name": "PiSugar",
+  "version": "1.0.0",
+  "description": "Read charge and model from the local PiSugar Power Manager.",
+  "command": "python3",
+  "args": ["main.py"],
+  "environment": ["PISUGAR_3_VARIANT"],
+  "actions": [{"id": "read", "name": "Battery level", "input": "none", "timeout_seconds": 6}]
+}

@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+
+	"trufflerr/internal/plugin"
 )
 
 func (u *ui) pluginsFolder() *menuItem {
@@ -37,7 +39,7 @@ func (u *ui) pluginsFolder() *menuItem {
 	return item
 }
 
-func (u *ui) pluginInfoItems(plugin PluginInfo) []*menuItem {
+func (u *ui) pluginInfoItems(plugin plugin.Info) []*menuItem {
 	items := []*menuItem{
 		valueItem(iconDot, "Version", func() string { return plugin.Version }),
 	}
@@ -46,10 +48,10 @@ func (u *ui) pluginInfoItems(plugin PluginInfo) []*menuItem {
 		items = append(items, valueItem(iconDot, "About", func() string { return description }))
 	}
 	for _, action := range plugin.Actions {
-		pluginAction := action
-		folder := folder(pluginAction.Name, iconBolt)
+		actionInfo := action
+		folder := folder(actionInfo.Name, iconBolt)
 		folder.value = func() string {
-			state := u.plugins.Status(plugin.ID, pluginAction.ID)
+			state := u.plugins.Status(plugin.ID, actionInfo.ID)
 			switch {
 			case state.Running:
 				return "RUN"
@@ -62,14 +64,14 @@ func (u *ui) pluginInfoItems(plugin PluginInfo) []*menuItem {
 			}
 		}
 		folder.childrenFn = func() []*menuItem {
-			return u.pluginActionItems(plugin.ID, pluginAction)
+			return u.pluginActionItems(plugin.ID, actionInfo)
 		}
 		items = append(items, folder)
 	}
 	return items
 }
 
-func (u *ui) pluginActionItems(pluginID string, actionInfo PluginActionInfo) []*menuItem {
+func (u *ui) pluginActionItems(pluginID string, actionInfo plugin.ActionInfo) []*menuItem {
 	state := u.plugins.Status(pluginID, actionInfo.ID)
 	run := &menuItem{
 		icon: staticIcon(iconPlay), label: "Run plugin",

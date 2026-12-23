@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"trufflerr/internal/plugin"
 	"trufflerr/internal/storage"
 )
 
@@ -48,6 +49,7 @@ const (
 )
 
 type menuItem struct {
+	drawBody   func(*canvas, time.Time)
 	icon       func() *icon
 	label      string
 	value      func() string
@@ -60,20 +62,18 @@ type menuItem struct {
 }
 
 type menuPage struct {
-	title  string
-	items  []*menuItem
-	sel    int
-	top    int
-	reload func() []*menuItem
+	drawBody func(*canvas, time.Time)
+	title    string
+	items    []*menuItem
+	sel      int
+	top      int
+	reload   func() []*menuItem
 }
 
 type ui struct {
+	menuPage
 	ctl                    *Controller
-	title                  string
-	items                  []*menuItem
 	pages                  []menuPage
-	reload                 func() []*menuItem // rebuilds the open page, nil for static pages
-	sel, top               int
 	notice                 string
 	noticeAt               time.Time
 	storageStatsAt         time.Time
@@ -85,7 +85,7 @@ type ui struct {
 	networkInterfaceFilter string
 	filterMode             string
 	webUI                  *webUIServer
-	plugins                *pluginManager
+	plugins                *plugin.Manager
 	pluginDone             chan pluginCompletion
 	apSort                 APSort
 	key3RestartAt          time.Time
@@ -898,13 +898,19 @@ func (u *ui) systemItems() []*menuItem {
 //	Analyzer    live monitor, protocol filter, Live packets (latest + recent), Wi-Fi APs, Session stats
 //	Network     interface filter, Devices, IP Protocols (DHCP/DNS/ARP/IPv6), Connections
 //	GPS         receiver status, fix quality, coordinates (DD/DDM/DMS), altitude and speed
-//	Wi-Fi Guard passive checks for disconnect bursts and AP profile mismatches
+//	Security    passive checks for disconnect bursts and AP profile mismatches
 //	Files       PCAP browser, by-vendor browser, last capture export/delete, disk usage
-//	Management  WebUI, Diagnostics, Display, System
+//	Management  WebUI, Plugins, Diagnostics, Display, System
 //	  Display   brightness, color, monochrome, invert, rotation, startup splash
 //	  System    restart, exit, power off
+//	Clock       local date, time and UTC offset
 func newUI(ctl *Controller) *ui {
-	u := &ui{ctl: ctl, title: "HOME", filterMode: "ALL", networkInterfaceFilter: "ALL", webUI: newWebUIServer(), plugins: newPluginManager(*pluginsFlag), pluginDone: make(chan pluginCompletion, 16)}
+	u := &ui{
+		menuPage: menuPage{title: "HOME"},
+		ctl:      ctl, filterMode: "ALL", networkInterfaceFilter: "ALL",
+		webUI: newWebUIServer(), plugins: plugin.New(*pluginsFlag),
+		pluginDone: make(chan pluginCompletion, 16),
+	}
 	u.webUI.plugins = u.plugins
 
 	captureItems := []*menuItem{
@@ -936,6 +942,7 @@ func newUI(ctl *Controller) *ui {
 	}
 	blank := func() string { return "" }
 	u.items = []*menuItem{
+		clockItem(),
 		section("Capture", iconRecord, u.captureStatus, captureItems...),
 		section("Analyzer", iconAnalyzer, func() string { return u.filterMode }, u.analyzerItems()...),
 		section("Network", iconNetwork, blank, u.networkItems()...),
@@ -1217,9 +1224,14 @@ func (u *ui) confirmItem(ic *icon, label string, run func()) *menuItem {
 	}
 }
 
-func (u *ui) enter(it *menuItem) {
+func (u *ui) pushPage() {
 	u.cancelConfirmations()
-	u.pages = append(u.pages, menuPage{title: u.title, items: u.items, sel: u.sel, top: u.top, reload: u.reload})
+	u.pages = append(u.pages, u.menuPage)
+	u.menuPage = menuPage{}
+}
+
+func (u *ui) enter(it *menuItem) {
+	u.pushPage()
 	back := &menuItem{icon: staticIcon(iconBack), label: "Back", hint: "L:back", do: func(a action) {
 		if a == actPress {
 			u.back()
@@ -1232,6 +1244,7 @@ func (u *ui) enter(it *menuItem) {
 	}
 	u.items = append([]*menuItem{back}, children...)
 	u.reload = it.childrenFn
+	u.drawBody = it.drawBody
 	u.sel, u.top = 0, 0
 }
 
@@ -1267,9 +1280,10 @@ func (u *ui) back() {
 		return
 	}
 	u.cancelConfirmations()
-	last := u.pages[len(u.pages)-1]
-	u.pages = u.pages[:len(u.pages)-1]
-	u.title, u.items, u.sel, u.top, u.reload = last.title, last.items, last.sel, last.top, last.reload
+	i := len(u.pages) - 1
+	u.menuPage = u.pages[i]
+	u.pages[i] = menuPage{}
+	u.pages = u.pages[:i]
 }
 
 // move changes the selection by delta rows, wrapping, and scrolls so
@@ -1344,9 +1358,7 @@ func (u *ui) handle(b button) {
 // Verdict rows come first so a glance answers "is the capture healthy?";
 // raw counters follow and the configured limits close the page.
 func (u *ui) showDiagnostics() {
-	u.cancelConfirmations()
-	u.pages = append(u.pages, menuPage{title: u.title, items: u.items, sel: u.sel, top: u.top, reload: u.reload})
-	u.reload = nil
+	u.pushPage()
 	diagValue := func(selectValue func(captureDiagnostics) string) func() string {
 		return func() string { return selectValue(captureDiagnosticsSnapshot()) }
 	}
@@ -1412,7 +1424,7 @@ func (u *ui) act(a action) {
 		return
 	}
 	it := u.items[u.sel]
-	if a == actPress && (len(it.children) > 0 || it.childrenFn != nil) {
+	if a == actPress && (it.drawBody != nil || len(it.children) > 0 || it.childrenFn != nil) {
 		u.enter(it)
 		return
 	}
@@ -1481,6 +1493,34 @@ func (u *ui) render(c *canvas) {
 	c.text(8, 4, header, colTeal)
 	c.textRight(lcdW-8, 4, status, colTeal)
 
+	if u.drawBody != nil {
+		u.drawBody(c, time.Now())
+	} else {
+		u.drawRows(c)
+	}
+	c.fillRect(0, footerY-1, lcdW, 1, colTealDim)
+	if u.notice != "" && time.Since(u.noticeAt) < 3*time.Second {
+		// A notice gets the whole footer: sharing it with the K1 hint
+		// made the two texts overlap.
+		c.text(8, footerY+2, clipText(u.notice, screenGlyphs), colTeal)
+		return
+	}
+	k1 := "K1:new"
+	if u.ctl.CaptureFileOpen() {
+		k1 = "K1:pause"
+		if !u.ctl.Running() {
+			k1 = "K1:go"
+		}
+	}
+	hint := ""
+	if u.sel >= 0 && u.sel < len(u.items) {
+		hint = u.items[u.sel].hint
+	}
+	c.text(8, footerY+2, clipText(hint, screenGlyphs-len(k1)-1), colTealDim)
+	c.textRight(lcdW-8, footerY+2, k1, colTealDim)
+}
+
+func (u *ui) drawRows(c *canvas) {
 	for i := 0; i < visibleRows; i++ {
 		idx := u.top + i
 		if idx >= len(u.items) {
@@ -1520,27 +1560,6 @@ func (u *ui) render(c *canvas) {
 		thumbY := listY + (listH-thumbH)*u.top/(n-visibleRows)
 		c.fillRect(235, thumbY, 4, thumbH, colTeal)
 	}
-
-	c.fillRect(0, footerY-1, lcdW, 1, colTealDim)
-	if u.notice != "" && time.Since(u.noticeAt) < 3*time.Second {
-		// A notice gets the whole footer: sharing it with the K1 hint
-		// made the two texts overlap.
-		c.text(8, footerY+2, clipText(u.notice, screenGlyphs), colTeal)
-		return
-	}
-	k1 := "K1:new"
-	if u.ctl.CaptureFileOpen() {
-		k1 = "K1:pause"
-		if !u.ctl.Running() {
-			k1 = "K1:go"
-		}
-	}
-	hint := ""
-	if u.sel >= 0 && u.sel < len(u.items) {
-		hint = u.items[u.sel].hint
-	}
-	c.text(8, footerY+2, clipText(hint, screenGlyphs-len(k1)-1), colTealDim)
-	c.textRight(lcdW-8, footerY+2, k1, colTealDim)
 }
 
 // lcdMessagePtr holds the "replace the screen with a few centred

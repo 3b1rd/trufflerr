@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode"
 
+	"trufflerr/internal/plugin"
 	"trufflerr/internal/storage"
 )
 
@@ -123,7 +124,7 @@ func selectWebUIInterface(interfaces []webUIInterface, routeInterface string) (w
 
 type webUIServer struct {
 	mu      sync.Mutex
-	plugins *pluginManager
+	plugins *plugin.Manager
 	server  *http.Server
 	iface   string
 	pin     string
@@ -251,6 +252,7 @@ func generateWebUISessionToken() (string, error) {
 }
 
 type webUICaptureStatus struct {
+	DeviceTime           time.Time       `json:"deviceTime"`
 	Version              string          `json:"version"`
 	State                string          `json:"state"`
 	Running              bool            `json:"running"`
@@ -327,7 +329,8 @@ func currentWebUICaptureStatus(ctl *Controller) webUICaptureStatus {
 	security := liveWiFiSecurity.snapshot(time.Now())
 	accent, muted, panel, panelAlt := currentWebUITheme(ctl)
 	status := webUICaptureStatus{
-		Version: releaseVersion, Running: ctl.Running(), FileOpen: ctl.CaptureFileOpen(),
+		DeviceTime: time.Now(),
+		Version:    releaseVersion, Running: ctl.Running(), FileOpen: ctl.CaptureFileOpen(),
 		Packets: ctl.Packets(), DeauthFrames: security.DeauthTotal,
 		DisassocFrames: security.DisassocTotal, AuthFailFrames: security.AuthFailTotal,
 		ProbeReqBursts: security.ProbeReqBursts, DeauthBurstDetected: security.DeauthBurstDetected,
@@ -473,9 +476,9 @@ type webUINetworkData struct {
 	Conversations []storage.ConversationRecord    `json:"conversations"`
 }
 
-func newWebUIHandler(ctl *Controller, pin, sessionToken string, pluginManagers ...*pluginManager) http.Handler {
+func newWebUIHandler(ctl *Controller, pin, sessionToken string, pluginManagers ...*plugin.Manager) http.Handler {
 	mux := http.NewServeMux()
-	var plugins *pluginManager
+	var plugins *plugin.Manager
 	if len(pluginManagers) > 0 {
 		plugins = pluginManagers[0]
 	}
@@ -601,12 +604,12 @@ func newWebUIHandler(ctl *Controller, pin, sessionToken string, pluginManagers .
 		if !get(w, r) {
 			return
 		}
-		var available []PluginInfo
+		var available []plugin.Info
 		if plugins != nil {
 			available = plugins.List()
 		}
 		if available == nil {
-			available = []PluginInfo{}
+			available = []plugin.Info{}
 		}
 		writeWebUIJSON(w, http.StatusOK, map[string]any{"plugins": available})
 	})
@@ -653,7 +656,7 @@ func newWebUIHandler(ctl *Controller, pin, sessionToken string, pluginManagers .
 			writeWebUIError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), pluginMaxTTL)
+		ctx, cancel := context.WithTimeout(r.Context(), plugin.MaxTTL)
 		defer cancel()
 		response, err := plugins.Run(ctx, request.PluginID, request.ActionID, input)
 		if err != nil {

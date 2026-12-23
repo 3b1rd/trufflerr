@@ -1,0 +1,18 @@
+{
+  "id": "memory",
+  "name": "Memory",
+  "version": "1.0.0",
+  "description": "Check available RAM and swap usage in MiB.",
+  "command": "python3",
+  "args": [
+    "main.py"
+  ],
+  "actions": [
+    {
+      "id": "read",
+      "name": "Read memory",
+      "input": "none",
+      "timeout_seconds": 5
+    }
+  ]
+}

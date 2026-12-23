@@ -86,6 +86,9 @@ func closeCaptureFile() (string, uint64, error) {
 	pcapWriter = nil
 	captureFilePackets = 0
 	closeErr := writer.Close()
+	if closeErr != nil && !captureWriteFailed.Load() {
+		noteCaptureWriteError()
+	}
 	gpsErr := closeCaptureGPSTrackLocked()
 	closeErr = errors.Join(closeErr, gpsErr)
 	vendorIndex.Flush()
@@ -196,7 +199,11 @@ func flushCapture() error {
 		return nil
 	}
 	if err := pcapWriter.Flush(); err != nil {
-		return err
+		// A failed fsync is just as serious as a failed buffered packet write.
+		if !captureWriteFailed.Load() {
+			noteCaptureWriteError()
+		}
+		return fmt.Errorf("flush capture %s: %w", capturePath, err)
 	}
 	if captureRunning.Load() {
 		if err := appendCaptureGPSFixLocked(time.Now()); err != nil {
@@ -235,8 +242,11 @@ func nextCapturePathInDirForInterface(dir, iface string, started time.Time) stri
 	}
 	candidate := filepath.Join(dir, base+".pcapng")
 	for suffix := 1; ; suffix++ {
-		if _, err := os.Stat(candidate); os.IsNotExist(err) {
-			return candidate
+		if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+			// Reserve the entire pair when an older GPS track survives its capture.
+			if _, trackErr := os.Lstat(candidate + ".gps.jsonl"); trackErr != nil {
+				return candidate
+			}
 		} else if err != nil {
 			return candidate
 		}

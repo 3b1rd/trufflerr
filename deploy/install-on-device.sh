@@ -30,7 +30,7 @@ trap 'exit 1' HUP INT TERM
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl git iproute2 iw
+apt-get install -y --no-install-recommends ca-certificates curl git iproute2 iw python3
 
 printf 'Downloading Go %s for Linux ARMv6...\n' "$GO_VERSION"
 curl -fL --retry 3 --connect-timeout 20 "$GO_URL" -o "$WORK_DIR/$GO_ARCHIVE"

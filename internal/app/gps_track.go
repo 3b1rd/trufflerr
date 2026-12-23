@@ -16,6 +16,7 @@ const captureGPSSampleInterval = 5 * time.Second
 type captureGPSTrackSample struct {
 	Version        int       `json:"version"`
 	Timestamp      time.Time `json:"timestamp"`
+	FixAt          time.Time `json:"fixAt"`
 	Source         string    `json:"source"`
 	Receiver       string    `json:"receiver"`
 	Device         string    `json:"device,omitempty"`
@@ -124,14 +125,14 @@ func appendCaptureGPSFixLocked(at time.Time) error {
 		if err := os.MkdirAll(filepath.Dir(captureGPSTrackPath), 0o755); err != nil {
 			return fmt.Errorf("create GPS track directory: %w", err)
 		}
-		file, err := os.OpenFile(captureGPSTrackPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		file, err := os.OpenFile(captureGPSTrackPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			return fmt.Errorf("open GPS sidecar %s: %w", captureGPSTrackPath, err)
 		}
 		captureGPSTrackFile = file
 	}
 	sample := captureGPSTrackSample{
-		Version: 1, Timestamp: at.UTC(), Source: "receiver_position",
+		Version: 1, Timestamp: at.UTC(), FixAt: status.LastFixAt.UTC(), Source: "receiver_position",
 		Receiver: status.Receiver, Device: status.Device,
 		Latitude: status.Latitude, Longitude: status.Longitude,
 		AltitudeMeters: status.AltitudeMeters, SpeedKmh: status.SpeedKmh,
